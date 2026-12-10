@@ -1,0 +1,181 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+fail() {
+    printf 'Deploy failed: %s\n' "$*" >&2
+    exit 1
+}
+
+usage() {
+    printf '%s\n' 'Usage: bash scripts/deploy-termux.sh <staging|production> [image-tag] [expected-git-sha]'
+}
+
+if [[ ${1:-} == --help || ${1:-} == -h ]]; then
+    usage
+    exit 0
+fi
+if [[ $# -lt 1 || $# -gt 3 || ( $1 != staging && $1 != production ) ]]; then
+    usage >&2
+    exit 2
+fi
+
+target=$1
+config=${IFECARO_DEPLOY_CONFIG:-$HOME/.config/ifecaro/deploy.sh}
+if [[ -f $config ]]; then
+    source "$config"
+elif [[ -n ${IFECARO_DEPLOY_CONFIG:-} ]]; then
+    fail "Configuration file not found: $config"
+fi
+
+case $target in
+    staging)
+        ssh_profile=${STAGING_SSH_PROFILE:-ifecaro-staging}
+        deploy_path=${STAGING_DEPLOY_PATH:-ifecaro-staging}
+        compose_file=${STAGING_DEPLOY_COMPOSE_FILE:-docker-compose.staging.yml}
+        public_url=${STAGING_PUBLIC_URL:-https://ifecaro.com/staging}
+        default_tag=latest-staging
+        ;;
+    production)
+        ssh_profile=${SSH_PROFILE:-ifecaro-production}
+        deploy_path=${DEPLOY_PATH:-ifecaro}
+        compose_file=${DEPLOY_COMPOSE_FILE:-docker-compose.production.yml}
+        public_url=${PRODUCTION_PUBLIC_URL:-https://ifecaro.com}
+        default_tag=latest
+        ;;
+esac
+
+tag=${2-$default_tag}
+expected_sha=${3-}
+[[ $tag =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]] || fail "Invalid image tag: $tag"
+if [[ -n $expected_sha && ! $expected_sha =~ ^[0-9a-f]{40}$ ]]; then
+    fail 'Expected Git SHA must be a full 40-character lowercase commit SHA.'
+fi
+command -v ssh >/dev/null || fail 'Install OpenSSH in Termux with pkg install openssh.'
+
+# OpenSSH passes a command string to the VPS login shell. Quote each argument there.
+image="${IFECARO_IMAGE_REPO:-ghcr.io/ifecaro/ifecaro-engine}:$tag"
+remote_command='bash -s --'
+for value in "$target" "$deploy_path" "$compose_file" "$image" "$expected_sha" "${public_url%/}"; do
+    remote_command+=" '${value//\'/\'\\\'\'}'"
+done
+
+printf 'Deploying %s from %s via %s\n' "$target" "$image" "$ssh_profile"
+exec ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
+    -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -- "$ssh_profile" "$remote_command" <<'VPS_DEPLOY'
+set -euo pipefail
+
+fail() {
+    printf 'Deploy failed: %s\n' "$*" >&2
+    exit 1
+}
+
+target=$1
+deploy_path=$2
+compose_file=$3
+tagged_image=$4
+expected_sha=$5
+public_url=$6
+
+for dependency in docker curl jq flock; do
+    command -v "$dependency" >/dev/null || fail "Missing $dependency on the VPS."
+done
+cd -- "$deploy_path" || fail "VPS deployment directory not found: $deploy_path"
+[[ -f $compose_file ]] || fail "VPS Compose file not found: $compose_file"
+[[ $public_url == https://* ]] || fail 'The public URL must use HTTPS.'
+
+exec 9> .ifecaro-deploy.lock
+flock -n 9 || fail "A deployment is already running in $PWD."
+
+compose=(docker compose -p "ifecaro-$target" -f "$compose_file")
+if [[ -f .env.$target ]]; then
+    compose+=(--env-file ".env.$target")
+fi
+
+printf 'Pulling frontend image\n'
+docker pull "$tagged_image"
+image_info=$(docker image inspect "$tagged_image")
+image_environment=$(jq -r '.[0].Config.Labels["org.opencontainers.image.environment"] // ""' <<< "$image_info")
+[[ $image_environment == "$target" ]] || fail "Image environment is '${image_environment:-missing}', expected '$target'."
+image_digest=$(jq -er --arg repo "${tagged_image%:*}" '
+    first(.[0].RepoDigests[]? | select(startswith($repo + "@sha256:")))
+' <<< "$image_info") || fail "Could not resolve the registry digest for $tagged_image."
+
+version_sha() {
+    jq -er '.git_sha | select(type == "string" and test("^[0-9a-f]{40}$"))' "$@"
+}
+
+image_version=$(docker run --pull never --rm --entrypoint cat "$image_digest" /dist/version.json)
+revision=$(version_sha <<< "$image_version") || fail 'The frontend image has invalid version metadata.'
+if [[ -n $expected_sha && $revision != "$expected_sha" ]]; then
+    fail "Image commit is $revision, expected $expected_sha."
+fi
+printf 'Verified frontend commit %s (%s)\n' "$revision" "$image_digest"
+
+# All Compose commands use the digest we just verified, even if CI moves the tag.
+export FRONTEND_IMAGE=$image_digest
+"${compose[@]}" config --format json | jq -e --arg image "$FRONTEND_IMAGE" '
+    .services.frontend.image == $image
+    and any(.services.frontend.command[]?; contains("/dist"))
+    and any(.services.frontend.volumes[]?; .target == "/shared")
+' >/dev/null || fail 'Compose frontend must use the verified image and copy /dist to /shared.'
+
+"${compose[@]}" pull pocketbase nginx
+if ! "${compose[@]}" up -d --pull never --no-build; then
+    "${compose[@]}" ps -a >&2 || true
+    fail 'Compose failed to start the services.'
+fi
+
+# Apply the legacy staging index corrections for older prebuilt images.
+if [[ $target == staging ]]; then
+    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s <<'STAGING_INDEX'
+set -eu
+sed -i \
+    -e 's|https://ifecaro.com/db/api|https://ifecaro.com/staging/db/api|g' \
+    -e 's|"/db/api"|"/staging/db/api"|g' -e "s|'/db/api'|'/staging/db/api'|g" \
+    -e 's|"/assets/|"/staging/assets/|g' -e "s|'/assets/|'/staging/assets/|g" -e 's|=/assets/|=/staging/assets/|g' \
+    -e 's|"/tailwind.css"|"/staging/tailwind.css"|g' -e "s|'/tailwind.css'|'/staging/tailwind.css'|g" -e 's|=/tailwind.css|=/staging/tailwind.css|g' \
+    -e 's|"/manifest.json"|"/staging/manifest.json"|g' -e "s|'/manifest.json'|'/staging/manifest.json'|g" -e 's|=/manifest.json|=/staging/manifest.json|g' \
+    /shared/index.html
+STAGING_INDEX
+fi
+
+"${compose[@]}" ps -a
+nginx_version=$("${compose[@]}" exec -T nginx cat /usr/share/nginx/html/version.json)
+nginx_sha=$(version_sha <<< "$nginx_version") || fail 'Nginx has invalid version metadata.'
+[[ $nginx_sha == "$revision" ]] || fail "Nginx is serving $nginx_sha, expected $revision."
+
+checks=$(mktemp -d)
+trap 'rm -rf -- "$checks"' EXIT
+
+fetch_public() {
+    local url=$1 file=$2 status
+    status=$(curl -sS --max-time 10 -H 'Cache-Control: no-cache' -o "$file" -w '%{http_code}' -- "$url") || return 1
+    if [[ $status != 200 ]]; then
+        printf 'Expected HTTP 200 from %s, received %s\n' "$url" "$status" >&2
+        return 1
+    fi
+}
+
+verify_public() {
+    local public_sha
+    fetch_public "$public_url/version.json" "$checks/version.json" || return 1
+    public_sha=$(version_sha "$checks/version.json") || return 1
+    if [[ $public_sha != "$revision" ]]; then
+        printf 'Public site is serving %s, expected %s\n' "$public_sha" "$revision" >&2
+        return 1
+    fi
+    fetch_public "$public_url/db/api/health" "$checks/health.json" || return 1
+    jq -e '.code == 200' "$checks/health.json" >/dev/null
+}
+
+for attempt in 1 2 3 4 5; do
+    if verify_public; then
+        printf 'Deployed %s at %s (commit %s, PocketBase healthy)\n' "$target" "$public_url" "$revision"
+        exit 0
+    fi
+    if [[ $attempt != 5 ]]; then
+        sleep 2
+    fi
+done
+fail 'Compose started the services, but public version or PocketBase verification failed.'
+VPS_DEPLOY

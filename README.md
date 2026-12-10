@@ -315,6 +315,66 @@ docker compose exec app cargo run --bin deploy clean
 
 ## 🚀 Deployment
 
+### 手機 Termux 一鍵部署
+
+GitHub Actions 建好 GHCR 映像後，Termux 透過 SSH 讓 VPS 拉取映像並執行 Docker Compose。這個入口適用於已配置 Ifecaro Compose、Nginx、憑證和 PocketBase 的 VPS。VPS 需要 Bash、Docker Compose v2、`curl`、`jq` 和 `flock`，SSH 帳號需要能執行 Docker。
+
+先在 Termux 完成一次設定。
+
+1. 安裝 Git 和 OpenSSH，取得部署腳本。若手機已有專案 checkout，更新到含有 `scripts/deploy-termux.sh` 的版本即可。
+
+   ```bash
+   pkg install git openssh
+   git clone https://github.com/ifecaro/Ifecaro-Engine.git ~/Ifecaro-Engine
+   ```
+
+2. 將手機 SSH **公鑰**加入 VPS 部署帳號的 `authorized_keys`。可使用現有金鑰，或在 Termux 執行 `ssh-keygen -t ed25519 -f ~/.ssh/ifecaro_deploy` 建立一組。依需要在手機的 `~/.ssh/config` 加入 staging、production 或兩者，並填入實際的主機、帳號和金鑰路徑。
+
+   ```sshconfig
+   Host ifecaro-staging
+       HostName vps.example.com
+       User deploy
+       IdentityFile ~/.ssh/ifecaro_deploy
+
+   Host ifecaro-production
+       HostName vps.example.com
+       User deploy
+       IdentityFile ~/.ssh/ifecaro_deploy
+   ```
+
+   首次用 `ssh ifecaro-staging true` 或 `ssh ifecaro-production true` 連線時，先跟 VPS 控制台核對主機金鑰指紋。若私鑰有密碼，可先用 `eval "$(ssh-agent -s)"` 和 `ssh-add ~/.ssh/ifecaro_deploy` 解鎖當前 Termux 工作階段。
+
+3. 預設 VPS 目錄為 SSH 帳號家目錄下的 `ifecaro-staging` 和 `ifecaro`。若實際目錄不同，在 Termux 建立 `~/.config/ifecaro/deploy.sh` 並填入實際路徑。兩個環境使用各自的部署目錄與 Compose 專案。
+
+   ```bash
+   STAGING_DEPLOY_PATH='/srv/ifecaro-staging'
+   DEPLOY_PATH='/srv/ifecaro'
+   ```
+
+   腳本會在對應的 VPS 目錄使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，手機設定檔可用 `STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE` 指定。PocketBase 金鑰及其他 Compose 設定留在 VPS 的 `.env.staging` 或 `.env.production`，如果沒有對應檔案，Compose 會使用原本的 `.env`。
+
+往後每次部署只需在 Termux 執行一條指令。
+
+```bash
+bash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging
+bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
+```
+
+預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。
+
+腳本會列出容器狀態，並比對映像、Nginx 和公開 `version.json` 的 commit，最後檢查對應環境的 PocketBase `/db/api/health`。若容器已啟動但公開檢查失敗，指令會回傳錯誤，方便辨識站點路由或服務問題。
+
+若已安裝 Termux:Widget，可以在 Termux 建立下列 staging 捷徑，再從 Android 桌面加入 Termux 小工具。要加入 production 時，可另存成 `deploy-production` 並將最後一個參數改為 `production`。
+
+```bash
+mkdir -p ~/.shortcuts
+cat > ~/.shortcuts/deploy-staging <<'EOF'
+#!/data/data/com.termux/files/usr/bin/bash
+exec bash "$HOME/Ifecaro-Engine/scripts/deploy-termux.sh" staging
+EOF
+chmod 700 ~/.shortcuts/deploy-staging
+```
+
 ### Configuration
 
 Create a `.env` file with deployment configuration:
