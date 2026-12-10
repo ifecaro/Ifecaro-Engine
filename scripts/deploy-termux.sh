@@ -64,6 +64,8 @@ exec ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
     -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -- "$ssh_profile" "$remote_command" <<'VPS_DEPLOY'
 set -euo pipefail
 
+# Parse the full streamed script before any Docker command can read SSH stdin.
+{
 fail() {
     printf 'Deploy failed: %s\n' "$*" >&2
     exit 1
@@ -178,4 +180,5 @@ for attempt in 1 2 3 4 5; do
     fi
 done
 fail 'Compose started the services, but public version or PocketBase verification failed.'
+} </dev/null
 VPS_DEPLOY
