@@ -119,8 +119,51 @@ if [[ $target == staging && $compose_project != ifecaro-staging ]]; then
     fi
 fi
 
+registry_auth_denied() {
+    case ${1,,} in
+        *'permission denied'*) return 1 ;;
+        *denied*|*unauthorized*|*'authentication required'*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+public_ghcr_image() {
+    case $1 in
+        ghcr.io/ifecaro/ifecaro-engine:*|ghcr.io/muchobien/pocketbase|ghcr.io/muchobien/pocketbase:*|ghcr.io/muchobien/pocketbase@*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+pull_public_ghcr() (
+    image=$1
+    shift
+    daemon_id=$(docker info --format '{{.ID}}') || fail 'Could not identify the active Docker daemon.'
+    auth_config=$(mktemp -d) || fail 'Could not create temporary Docker configuration.'
+    trap 'rm -rf -- "$auth_config"' EXIT
+    # A placeholder prevents Docker from discovering the machine's default credential helper.
+    printf '%s\n' '{"auths":{"example.invalid":{}}}' > "$auth_config/config.json" \
+        || fail 'Could not initialize temporary Docker configuration.'
+    unset DOCKER_AUTH_CONFIG
+    anonymous_docker=(docker --config "$auth_config")
+    anonymous_daemon_id=$("${anonymous_docker[@]}" info --format '{{.ID}}') \
+        || fail 'Anonymous Docker configuration could not reach the active daemon.'
+    [[ -n $daemon_id && $daemon_id == "$anonymous_daemon_id" ]] \
+        || fail 'Anonymous Docker configuration selected a different daemon.'
+
+    printf 'Retrying public GHCR image anonymously: %s\n' "$image"
+    "${anonymous_docker[@]}" pull "$@" "$image"
+)
+
 printf 'Pulling frontend image\n'
-docker pull "$tagged_image"
+if pull_output=$(docker pull "$tagged_image" 2>&1); then
+    printf '%s\n' "$pull_output"
+else
+    printf '%s\n' "$pull_output" >&2
+    if ! public_ghcr_image "$tagged_image" || ! registry_auth_denied "$pull_output"; then
+        fail "Could not pull frontend image $tagged_image."
+    fi
+    pull_public_ghcr "$tagged_image"
+fi
 image_info=$(docker image inspect "$tagged_image")
 image_environment=$(jq -r '.[0].Config.Labels["org.opencontainers.image.environment"] // ""' <<< "$image_info")
 [[ $image_environment == "$target" ]] || fail "Image environment is '${image_environment:-missing}', expected '$target'."
@@ -153,7 +196,22 @@ if [[ $legacy_staging_project == true ]]; then
         <<< "$compose_model" >/dev/null || fail 'Saved staging project must define nginx-staging on host port 18080.'
 fi
 
-"${compose[@]}" pull pocketbase nginx
+if pull_output=$("${compose[@]}" pull pocketbase 2>&1); then
+    printf '%s\n' "$pull_output"
+else
+    printf '%s\n' "$pull_output" >&2
+    pocketbase_image=$(jq -r '.services.pocketbase.image // ""' <<< "$compose_model")
+    if ! public_ghcr_image "$pocketbase_image" || ! registry_auth_denied "$pull_output"; then
+        fail 'Could not pull the PocketBase image.'
+    fi
+    pocketbase_platform=$(jq -r '.services.pocketbase.platform // ""' <<< "$compose_model")
+    pull_options=()
+    if [[ -n $pocketbase_platform ]]; then
+        pull_options+=(--platform "$pocketbase_platform")
+    fi
+    pull_public_ghcr "$pocketbase_image" "${pull_options[@]}"
+fi
+"${compose[@]}" pull nginx
 if ! "${compose[@]}" up -d --pull never --no-build; then
     "${compose[@]}" ps -a >&2 || true
     fail 'Compose failed to start the services.'
