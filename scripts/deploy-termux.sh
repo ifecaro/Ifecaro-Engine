@@ -88,12 +88,30 @@ cd -- "$deploy_path" || fail "VPS deployment directory not found: $deploy_path"
 exec 9> .ifecaro-deploy.lock
 flock -n 9 || fail "A deployment is already running in $PWD."
 
-compose=(docker compose -p "ifecaro-$target" -f "$compose_file")
-if [[ $target == staging && -f .ifecaro-staging-nginx.compose.json ]]; then
-    compose+=(-f .ifecaro-staging-nginx.compose.json)
+compose_project="ifecaro-$target"
+compose_files=(-f "$compose_file")
+staging_override=.ifecaro-staging-nginx.compose.json
+if [[ $target == staging && -f $staging_override ]]; then
+    compose_project=$(jq -er --arg default "$compose_project" '.name // $default' "$staging_override")
+    [[ $compose_project =~ ^[a-z0-9][a-z0-9_-]*$ && $compose_project != ifecaro-production ]] \
+        || fail "Invalid staging Compose project: $compose_project"
+    compose_files+=(-f "$staging_override")
 fi
+compose=(docker compose -p "$compose_project" "${compose_files[@]}")
 if [[ -f .env.$target ]]; then
     compose+=(--env-file ".env.$target")
+fi
+
+legacy_staging_project=false
+if [[ $target == staging && $compose_project != ifecaro-staging ]]; then
+    legacy_staging_project=true
+    project_label='{{index .Config.Labels "com.docker.compose.project"}}'
+    if production_project=$(docker inspect --type container --format "$project_label" nginx 2>/dev/null); then
+        [[ $compose_project != "$production_project" ]] || fail 'Staging and production Nginx share a Compose project.'
+    fi
+    if running_project=$(docker inspect --type container --format "$project_label" nginx-staging 2>/dev/null); then
+        [[ $compose_project == "$running_project" ]] || fail 'The saved project differs from the existing staging Nginx project.'
+    fi
 fi
 
 printf 'Pulling frontend image\n'
@@ -118,11 +136,17 @@ printf 'Verified frontend commit %s (%s)\n' "$revision" "$image_digest"
 
 # All Compose commands use the digest we just verified, even if CI moves the tag.
 export FRONTEND_IMAGE=$image_digest
-"${compose[@]}" config --format json | jq -e --arg image "$FRONTEND_IMAGE" '
+compose_model=$("${compose[@]}" config --format json)
+jq -e --arg image "$FRONTEND_IMAGE" '
     .services.frontend.image == $image
     and any(.services.frontend.command[]?; contains("/dist"))
     and any(.services.frontend.volumes[]?; .target == "/shared")
-' >/dev/null || fail 'Compose frontend must use the verified image and copy /dist to /shared.'
+' <<< "$compose_model" >/dev/null || fail 'Compose frontend must use the verified image and copy /dist to /shared.'
+if [[ $legacy_staging_project == true ]]; then
+    jq -e '.services.nginx | .container_name == "nginx-staging"
+        and any(.ports[]?; .target == 80 and (.published | tostring) == "18080")' \
+        <<< "$compose_model" >/dev/null || fail 'Saved staging project must define nginx-staging on host port 18080.'
+fi
 
 "${compose[@]}" pull pocketbase nginx
 if ! "${compose[@]}" up -d --pull never --no-build; then

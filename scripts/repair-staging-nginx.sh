@@ -26,27 +26,32 @@ for dependency in docker jq flock curl; do
 done
 
 container=nginx-staging
-project=ifecaro-staging
 override=.ifecaro-staging-nginx.compose.json
 site_dir=.ifecaro-staging-nginx
 running=$(docker inspect --type container "$container")
-jq -e --arg project "$project" '.[0] |
-    .State.Running and .Config.Labels["com.docker.compose.project"] == $project
-    and .Config.Labels["com.docker.compose.service"] == "nginx"
-    and any(.NetworkSettings.Ports["80/tcp"][]?; .HostPort == "18080")
-' <<< "$running" >/dev/null || fail 'Expected the running ifecaro-staging Nginx service on port 18080.'
+jq -e '.[0].State.Running' <<< "$running" >/dev/null || fail 'nginx-staging is stopped.'
+jq -e 'any(.[0].NetworkSettings.Ports["80/tcp"][]?; .HostPort == "18080")' <<< "$running" >/dev/null \
+    || fail 'nginx-staging does not publish host port 18080 to 80/tcp.'
 
 label() {
-    jq -er --arg key "com.docker.compose.project.$1" '.[0].Config.Labels[$key] | select(length > 0)' <<< "$running"
+    jq -er --arg key "com.docker.compose.$1" '.[0].Config.Labels[$key] | select(length > 0)' <<< "$running"
 }
 
-project_dir=$(label working_dir) || fail 'Could not find the staging Compose working directory.'
-compose_file=$(label config_files) || fail 'Could not find the staging Compose file.'
+project=$(label project) || fail 'nginx-staging has no Compose project label.'
+service=$(label service) || fail 'nginx-staging has no Compose service label.'
+[[ $service == nginx ]] || fail "Expected service nginx, found $service."
+[[ $project != ifecaro-production ]] || fail 'nginx-staging belongs to the production Compose project.'
+project_dir=$(label project.working_dir) || fail 'Could not find the staging Compose working directory.'
+compose_file=$(label project.config_files) || fail 'Could not find the staging Compose file.'
+printf 'Found staging Nginx in Compose project %s, service %s\n' "$project" "$service"
 cd -- "$project_dir"
 exec 9> .ifecaro-deploy.lock
 flock -n 9 || fail 'A deployment is already running in this directory.'
-[[ $(docker inspect --format '{{.Id}}' "$container") == "$(jq -r '.[0].Id' <<< "$running")" ]] \
-    || fail 'The staging container changed during inspection. Run the repair again.'
+service_containers=$(docker ps -a --no-trunc --filter "label=com.docker.compose.project=$project" \
+    --filter "label=com.docker.compose.service=$service" \
+    --format '{{.ID}} {{.Label "com.docker.compose.oneoff"}}' | awk 'tolower($2) != "true" {print $1}')
+[[ $service_containers == "$(jq -r '.[0].Id' <<< "$running")" ]] \
+    || fail "Compose project $project service $service is not exclusive to the inspected staging container."
 
 local_version_response() {
     curl --noproxy '*' -sS --max-time 5 -H 'Host: ifecaro.com' \
@@ -71,7 +76,7 @@ if [[ -f .env.staging ]]; then
 fi
 
 compose_model=$("${compose[@]}" config --format json)
-nginx_model=$(jq -e '.services.nginx' <<< "$compose_model")
+nginx_model=$(jq -e '.services.nginx' <<< "$compose_model") || fail 'Compose file does not define service nginx.'
 mount_target=$(jq -er '
     [.volumes[]? | select(.type == "bind" and
         (.target == "/etc/nginx/conf.d" or .target == "/etc/nginx/conf.d/default.conf")) | .target]
@@ -108,8 +113,8 @@ if [[ $mount_target == /etc/nginx/conf.d/default.conf ]]; then
 fi
 candidate=$(mktemp "$PWD/$override.XXXXXXXX.json")
 trap 'rm -f -- "$candidate"' EXIT
-jq -n --arg source "$mount_source" --arg target "$mount_target" '
-    {services: {nginx: {volumes: [{type: "bind", source: $source, target: $target,
+jq -n --arg project "$project" --arg source "$mount_source" --arg target "$mount_target" '
+    {name: $project, services: {nginx: {volumes: [{type: "bind", source: $source, target: $target,
         read_only: true, bind: {create_host_path: false}}]}}}
 ' > "$candidate"
 
