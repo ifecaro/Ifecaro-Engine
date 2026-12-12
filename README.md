@@ -362,7 +362,7 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。
 
-腳本會列出容器狀態，並比對映像、Nginx 和公開 `version.json` 的 commit，最後檢查對應環境的 PocketBase `/db/api/health`。若容器已啟動但公開檢查失敗，指令會回傳錯誤，方便辨識站點路由或服務問題。
+腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查對應環境的 PocketBase `/db/api/health`。Staging 也會修正舊映像的前端資源路徑，驗證公開 JavaScript 和入口 WASM 的回應類型。若容器已啟動但公開檢查失敗，指令會回傳錯誤，方便辨識站點路由或服務問題。
 
 如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。接著依指令印出的目錄與 Compose 檔設定 `STAGING_DEPLOY_PATH` 和 `STAGING_DEPLOY_COMPOSE_FILE`。一鍵部署會自動沿用這個專案名及產生的 staging Compose override。
 

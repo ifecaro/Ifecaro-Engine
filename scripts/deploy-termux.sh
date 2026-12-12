@@ -154,17 +154,30 @@ if ! "${compose[@]}" up -d --pull never --no-build; then
     fail 'Compose failed to start the services.'
 fi
 
-# Apply the legacy staging index corrections for older prebuilt images.
+# Correct root-relative paths in older staging builds.
 if [[ $target == staging ]]; then
     "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s <<'STAGING_INDEX'
 set -eu
-sed -i \
+cd /shared
+sed -i -E \
     -e 's|https://ifecaro.com/db/api|https://ifecaro.com/staging/db/api|g' \
     -e 's|"/db/api"|"/staging/db/api"|g' -e "s|'/db/api'|'/staging/db/api'|g" \
-    -e 's|"/assets/|"/staging/assets/|g' -e "s|'/assets/|'/staging/assets/|g" -e 's|=/assets/|=/staging/assets/|g' \
-    -e 's|"/tailwind.css"|"/staging/tailwind.css"|g' -e "s|'/tailwind.css'|'/staging/tailwind.css'|g" -e 's|=/tailwind.css|=/staging/tailwind.css|g' \
-    -e 's|"/manifest.json"|"/staging/manifest.json"|g' -e "s|'/manifest.json'|'/staging/manifest.json'|g" -e 's|=/manifest.json|=/staging/manifest.json|g' \
-    /shared/index.html
+    -e "s#([\"'=])/(\./)?(assets/|tailwind\.css|manifest\.json)#\1/staging/\3#g" index.html
+
+root_asset="(['\"])/(\./)?assets/"
+for loader in assets/ifecaro-*.js; do
+    [ -f "$loader" ] || continue
+    grep -Eq "$root_asset" "$loader" || continue
+
+    # Give corrected bundles a new URL so an already cached loader cannot be reused.
+    patched_loader=$(mktemp assets/.staging-loader.XXXXXX)
+    sed -E "s#$root_asset#\1/staging/assets/#g" "$loader" > "$patched_loader"
+    fingerprint=$(sha256sum "$patched_loader" | cut -c1-12)
+    published_loader="${loader%.js}-staging-$fingerprint.js"
+    chmod 644 "$patched_loader"
+    mv "$patched_loader" "$published_loader"
+    sed -i "s#${loader%.js}\.js#$published_loader#g" index.html
+done
 STAGING_INDEX
 fi
 
@@ -177,11 +190,50 @@ checks=$(mktemp -d)
 trap 'rm -rf -- "$checks"' EXIT
 
 fetch_public() {
-    local url=$1 file=$2 status
-    status=$(curl -sS --max-time 10 -H 'Cache-Control: no-cache' -o "$file" -w '%{http_code}' -- "$url") || return 1
+    local url=$1 file=$2 content_pattern=${3:-} response status content_type
+    response=$(curl -sS --max-time 15 -H 'Cache-Control: no-cache' -o "$file" -w '%{http_code} %{content_type}' -- "$url") || return 1
+    status=${response%% *}
+    content_type=${response#* }
     if [[ $status != 200 ]]; then
         printf 'Expected HTTP 200 from %s, received %s\n' "$url" "$status" >&2
         return 1
+    fi
+    if [[ -n $content_pattern && ! $content_type =~ $content_pattern ]]; then
+        printf 'Unexpected content type from %s: %s\n' "$url" "$content_type" >&2
+        return 1
+    fi
+}
+
+staging_asset_url() {
+    local reference=$1 directory=$2 url origin=${public_url#https://}
+    case $reference in
+        https://*) url=$reference ;;
+        /*) url="https://${origin%%/*}$reference" ;;
+        *) url="$directory/$reference" ;;
+    esac
+    if [[ $url != "$public_url/"* ]]; then
+        printf 'Staging asset points outside the staging URL: %s\n' "$url" >&2
+        return 1
+    fi
+    printf '%s\n' "$url"
+}
+
+verify_staging_assets() {
+    local loader_ref loader_url wasm_ref wasm_url
+    fetch_public "$public_url/" "$checks/index.html" '^text/html' || return 1
+    loader_ref=$(jq -Rers '
+        [scan("<script\\b[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"\\x27]([^\"\\x27]+)[\"\\x27]") | .[0]
+            | select(test("(^|/)ifecaro[^/]*\\.js(\\?|$)"))][0] // empty
+    ' "$checks/index.html") || { printf 'Staging HTML is missing the frontend loader.\n' >&2; return 1; }
+    loader_url=$(staging_asset_url "$loader_ref" "$public_url") || return 1
+    fetch_public "$loader_url" "$checks/frontend.js" '^(application|text)/javascript([;[:space:]]|$)' || return 1
+
+    wasm_ref=$(jq -Rrs '
+        [scan("module_or_path[[:space:]]*:[[:space:]]*[\"\\x27]([^\"\\x27]+\\.wasm)[\"\\x27]") | .[0]][0] // ""
+    ' "$checks/frontend.js") || return 1
+    if [[ -n $wasm_ref ]]; then
+        wasm_url=$(staging_asset_url "$wasm_ref" "${loader_url%/*}") || return 1
+        fetch_public "$wasm_url" "$checks/frontend.wasm" '^application/wasm([;[:space:]]|$)' || return 1
     fi
 }
 
@@ -194,7 +246,10 @@ verify_public() {
         return 1
     fi
     fetch_public "$public_url/db/api/health" "$checks/health.json" || return 1
-    jq -e '.code == 200' "$checks/health.json" >/dev/null
+    jq -e '.code == 200' "$checks/health.json" >/dev/null || return 1
+    if [[ $target == staging ]]; then
+        verify_staging_assets || return 1
+    fi
 }
 
 for attempt in 1 2 3 4 5; do
@@ -206,6 +261,6 @@ for attempt in 1 2 3 4 5; do
         sleep 2
     fi
 done
-fail 'Compose started the services, but public version or PocketBase verification failed.'
+fail 'Compose started the services, but public version, PocketBase, or staging frontend verification failed.'
 } </dev/null
 VPS_DEPLOY
