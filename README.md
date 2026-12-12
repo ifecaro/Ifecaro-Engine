@@ -364,6 +364,8 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 腳本會列出容器狀態，並比對映像、Nginx 和公開 `version.json` 的 commit，最後檢查對應環境的 PocketBase `/db/api/health`。若容器已啟動但公開檢查失敗，指令會回傳錯誤，方便辨識站點路由或服務問題。
 
+如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會確認 `ifecaro-staging` 的 Nginx 容器、埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。接著依指令印出的目錄與 Compose 檔設定 `STAGING_DEPLOY_PATH` 和 `STAGING_DEPLOY_COMPOSE_FILE`。一鍵部署會自動套用這次產生的 staging Compose override。
+
 若已安裝 Termux:Widget，可以在 Termux 建立下列 staging 捷徑，再從 Android 桌面加入 Termux 小工具。要加入 production 時，可另存成 `deploy-production` 並將最後一個參數改為 `production`。
 
 ```bash

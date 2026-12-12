@@ -89,6 +89,9 @@ exec 9> .ifecaro-deploy.lock
 flock -n 9 || fail "A deployment is already running in $PWD."
 
 compose=(docker compose -p "ifecaro-$target" -f "$compose_file")
+if [[ $target == staging && -f .ifecaro-staging-nginx.compose.json ]]; then
+    compose+=(-f .ifecaro-staging-nginx.compose.json)
+fi
 if [[ -f .env.$target ]]; then
     compose+=(--env-file ".env.$target")
 fi
