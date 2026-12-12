@@ -60,8 +60,13 @@ for value in "$target" "$deploy_path" "$compose_file" "$image" "$expected_sha" "
 done
 
 printf 'Deploying %s from %s via %s\n' "$target" "$image" "$ssh_profile"
-exec ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=15 \
-    -o ServerAliveInterval=20 -o ServerAliveCountMax=3 -- "$ssh_profile" "$remote_command" <<'VPS_DEPLOY'
+ssh_options=(-T -o StrictHostKeyChecking=yes -o ConnectTimeout=15
+    -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
+# SSH uses the local terminal for authentication prompts while stdin carries the script.
+if ! ( : </dev/tty ) 2>/dev/null; then
+    ssh_options+=(-o BatchMode=yes)
+fi
+exec ssh "${ssh_options[@]}" -- "$ssh_profile" "$remote_command" <<'VPS_DEPLOY'
 set -euo pipefail
 
 # Parse the full streamed script before any Docker command can read SSH stdin.

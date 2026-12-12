@@ -342,7 +342,7 @@ GitHub Actions 建好 GHCR 映像後，Termux 透過 SSH 讓 VPS 拉取映像並
        IdentityFile ~/.ssh/ifecaro_deploy
    ```
 
-   首次用 `ssh ifecaro-staging true` 或 `ssh ifecaro-production true` 連線時，先跟 VPS 控制台核對主機金鑰指紋。若私鑰有密碼，可先用 `eval "$(ssh-agent -s)"` 和 `ssh-add ~/.ssh/ifecaro_deploy` 解鎖當前 Termux 工作階段。
+   首次用 `ssh ifecaro-staging true` 或 `ssh ifecaro-production true` 連線時，先跟 VPS 控制台核對主機金鑰指紋。從 Termux 終端部署時，可以依提示輸入 SSH 密碼或私鑰密碼。若私鑰有密碼，也可先用 `eval "$(ssh-agent -s)"` 和 `ssh-add ~/.ssh/ifecaro_deploy` 解鎖當前工作階段。
 
 3. 預設 VPS 目錄為 SSH 帳號家目錄下的 `ifecaro-staging` 和 `ifecaro`。若實際目錄不同，在 Termux 建立 `~/.config/ifecaro/deploy.sh` 並填入實際路徑。兩個環境使用各自的部署目錄與 Compose 專案。
 
