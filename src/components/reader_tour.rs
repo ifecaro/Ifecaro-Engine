@@ -1,7 +1,6 @@
 use crate::contexts::settings_context::{use_settings_context, SettingsContext};
 use dioxus::prelude::*;
 use dioxus_i18n::{prelude::i18n, t};
-use unic_langid::CharacterDirection;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -84,7 +83,9 @@ pub(crate) fn ReaderTour(step: TourStep, mode: String, on_read: EventHandler<()>
     let mut tour = use_context::<Signal<Option<TourStep>>>();
     let mut settings = use_settings_context();
     let language = i18n().language();
-    let rtl = language.character_direction() == CharacterDirection::RTL;
+    // Match the scripts used in our translations. Malay uses Latin here,
+    // even though "ms" can also be written in right-to-left Jawi.
+    let rtl = matches!(language.language.as_str(), "ar" | "fa" | "he");
     let index = STEPS.iter().position(|&s| s == step).unwrap();
     let (target, title, description) = step.content(&mode);
     let next_label = if step == Reading {
@@ -312,10 +313,22 @@ mod tests {
 
     #[test]
     fn guide_follows_the_locale_direction() {
-        for lang in ["ar-SA", "fa-IR", "he-IL"] {
+        for (lang, direction) in [
+            ("ar-SA", "rtl"),
+            ("fa-IR", "rtl"),
+            ("he-IL", "rtl"),
+            ("ms", "ltr"),
+            ("ms-MY", "ltr"),
+            ("ms-SG", "ltr"),
+        ] {
             let html = render_step(Settings, "scroll", lang);
-            assert!(html.contains(&format!("lang=\"{lang}\"")));
-            assert!(html.contains("dir=\"rtl\""));
+            let (_, dialog) = html.split_once("<dialog ").unwrap();
+            let (attributes, _) = dialog.split_once('>').unwrap();
+            assert!(attributes.contains(&format!("lang=\"{lang}\"")));
+            assert!(
+                attributes.contains(&format!("dir=\"{direction}\"")),
+                "{lang}"
+            );
         }
     }
 }
