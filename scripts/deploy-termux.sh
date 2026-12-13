@@ -107,9 +107,11 @@ done
 compose_project="ifecaro-$target"
 nginx_container=nginx
 default_deploy_path=ifecaro
+default_public_url=https://ifecaro.com
 if [[ $target == staging ]]; then
     nginx_container=nginx-staging
     default_deploy_path=ifecaro-staging
+    default_public_url+=/staging
 fi
 detected_project=
 base_files=()
@@ -147,6 +149,11 @@ cd -- "$deploy_path" || fail "VPS deployment directory not found: $deploy_path"
 public_host_and_path=${public_url#https://}
 public_origin=https://${public_host_and_path%%/*}
 public_path=${public_url#"$public_origin"}
+case $public_path in
+    *'&'*|*'"'*|*"'"*|*'<'*|*'>'*|*'\'*)
+        fail 'Percent-encode ampersands, quotes, angle brackets, and backslashes in the public URL path.'
+        ;;
+esac
 
 exec 9> .ifecaro-deploy.lock
 flock -n 9 || fail "A deployment is already running in $PWD."
@@ -262,13 +269,12 @@ if [[ -n $expected_sha && $revision != "$expected_sha" ]]; then
     fail "Image commit is $revision, expected $expected_sha."
 fi
 runtime_config=$(jq -r '.runtime_deployment_config == true' <<< "$image_version")
-if [[ $target == staging && $public_url != https://ifecaro.com/staging && $runtime_config != true ]]; then
-    fail 'A custom staging URL requires an image with runtime deployment configuration. Rebuild the frontend image first.'
+if [[ $public_url != "$default_public_url" && $runtime_config != true ]]; then
+    fail "A custom $target URL requires an image with runtime deployment configuration. Rebuild the frontend image first."
 fi
 deployment_meta=
-if [[ $target == staging && $runtime_config == true ]]; then
-    meta_path=$(printf '%s' "$public_path" | sed -e 's/\&/\&amp;/g' -e 's/"/\&quot;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
-    deployment_meta="<meta name=\"ifecaro-base-path\" content=\"$meta_path\">"
+if [[ $runtime_config == true && ( $target == staging || $public_url != "$default_public_url" ) ]]; then
+    deployment_meta="<meta name=\"ifecaro-base-path\" content=\"$public_path\">"
 fi
 printf 'Verified frontend commit %s (%s)\n' "$revision" "$image_digest"
 
@@ -310,9 +316,9 @@ if ! "${compose[@]}" up -d --pull never --no-build; then
     fail 'Compose failed to start the services.'
 fi
 
-# Serve assets at the configured mount point regardless of the staging build prefix.
-if [[ $target == staging ]]; then
-    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s -- "$public_path" "$deployment_meta" <<'STAGING_INDEX'
+# Serve the app at its public mount point regardless of the build prefix.
+if [[ $target == staging || -n $deployment_meta ]]; then
+    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s -- "$public_path" "$deployment_meta" <<'FRONTEND_INDEX'
 set -eu
 cd /shared
 
@@ -354,7 +360,7 @@ for loader in assets/ifecaro-*.js; do
     mv "$patched_loader" "$published_loader"
     sed -i "s#${loader%.js}\.js#$published_loader#g" index.html
 done
-STAGING_INDEX
+FRONTEND_INDEX
 fi
 
 "${compose[@]}" ps -a
@@ -400,7 +406,7 @@ verify_frontend_assets() {
     local loader_ref loader_url loader_path wasm_ref wasm_url
     fetch_public "$public_url/" "$checks/index.html" '^text/html' || return 1
     if [[ -n $deployment_meta ]] && ! grep -Fq -- "$deployment_meta" "$checks/index.html"; then
-        printf 'Public staging page lacks the routing and API configuration for %s.\n' "$public_url" >&2
+        printf 'Public %s page lacks the routing and API configuration for %s.\n' "$target" "$public_url" >&2
         return 1
     fi
     loader_ref=$(jq -Rers '

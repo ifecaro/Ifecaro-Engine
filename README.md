@@ -353,11 +353,11 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 既有部署會從 VPS 上的 `nginx-staging` 或 `ifecaro-production` 專案的 `nginx` 自動取得 Compose 目錄和設定檔。首次部署的預設目錄是 SSH 帳號家目錄下的 `ifecaro-staging` 或 `ifecaro`，並使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，可在 Termux 的 `~/.config/ifecaro/deploy.sh` 設定 `STAGING_DEPLOY_PATH`、`DEPLOY_PATH`、`STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE`。PocketBase 金鑰及其他 Compose 設定由 VPS 上的 `.env.staging`、`.env.production` 或 `.env` 提供。
 
-預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。
+預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。公開網址的路徑若含有 `&`、引號、角括號或反斜線，請使用百分比編碼。
 
 公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
 
-腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、JavaScript 和入口 WASM 的回應。Staging 會依 `STAGING_PUBLIC_URL` 設定資源路徑、瀏覽器路由和同網域的 `/db/api`，支援共用網域的 `/staging` 和獨立網域的根目錄。自訂 staging 網址需要用支援執行期部署設定的版本重新建置映像。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
+腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、JavaScript 和入口 WASM 的回應。Staging 和使用自訂公開網址的 production 會依公開網址設定資源路徑、瀏覽器路由和同網域的 `/db/api`，支援共用網域的 `/staging` 和獨立網域的根目錄。自訂公開網址需要用支援執行期部署設定的版本重新建置映像。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
 
 如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
 
