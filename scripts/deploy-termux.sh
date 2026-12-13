@@ -261,6 +261,15 @@ revision=$(version_sha <<< "$image_version") || fail 'The frontend image has inv
 if [[ -n $expected_sha && $revision != "$expected_sha" ]]; then
     fail "Image commit is $revision, expected $expected_sha."
 fi
+runtime_config=$(jq -r '.runtime_deployment_config == true' <<< "$image_version")
+if [[ $target == staging && $public_url != https://ifecaro.com/staging && $runtime_config != true ]]; then
+    fail 'A custom staging URL requires an image with runtime deployment configuration. Rebuild the frontend image first.'
+fi
+deployment_meta=
+if [[ $target == staging && $runtime_config == true ]]; then
+    meta_path=$(printf '%s' "$public_path" | sed -e 's/\&/\&amp;/g' -e 's/"/\&quot;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g')
+    deployment_meta="<meta name=\"ifecaro-base-path\" content=\"$meta_path\">"
+fi
 printf 'Verified frontend commit %s (%s)\n' "$revision" "$image_digest"
 
 # All Compose commands use the digest we just verified, even if CI moves the tag.
@@ -303,7 +312,7 @@ fi
 
 # Serve assets at the configured mount point regardless of the staging build prefix.
 if [[ $target == staging ]]; then
-    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s -- "$public_path" "$public_url" <<'STAGING_INDEX'
+    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s -- "$public_path" "$deployment_meta" <<'STAGING_INDEX'
 set -eu
 cd /shared
 
@@ -312,12 +321,19 @@ escape_replacement() {
 }
 
 prefix=$(escape_replacement "$1")
-api_base=$(escape_replacement "$2/db/api")
 built_prefix='((\./)?staging/)?(\./)?'
-sed -i -E \
-    -e "s#https://ifecaro\.com/(staging/)?db/api#${api_base}#g" \
-    -e "s#([\"'])/(staging/)?db/api([\"'])#\1${prefix}/db/api\3#g" \
-    -e "s#([\"'=])/${built_prefix}(assets/|tailwind\.css|manifest\.json)#\1${prefix}/\5#g" index.html
+sed -i -E "s#([\"'=])/${built_prefix}(assets/|tailwind\.css|manifest\.json)#\1${prefix}/\5#g" index.html
+if [ -n "$2" ]; then
+    meta_tag=$(escape_replacement "$2")
+    sed -i -E \
+        -e 's#<meta name="ifecaro-base-path" content="[^"]*">##g' \
+        -e "s#(<head([[:space:]][^>]*)?>)#\1${meta_tag}#" index.html
+    grep -Fq -- "$2" index.html
+else
+    sed -i -E \
+        -e 's|https://ifecaro.com/db/api|https://ifecaro.com/staging/db/api|g' \
+        -e 's|"/db/api"|"/staging/db/api"|g' -e "s|'/db/api'|'/staging/db/api'|g" index.html
+fi
 
 root_asset="(['\"])/${built_prefix}assets/"
 for loader in assets/ifecaro-*.js; do
@@ -383,6 +399,10 @@ frontend_asset_url() {
 verify_frontend_assets() {
     local loader_ref loader_url loader_path wasm_ref wasm_url
     fetch_public "$public_url/" "$checks/index.html" '^text/html' || return 1
+    if [[ -n $deployment_meta ]] && ! grep -Fq -- "$deployment_meta" "$checks/index.html"; then
+        printf 'Public staging page lacks the routing and API configuration for %s.\n' "$public_url" >&2
+        return 1
+    fi
     loader_ref=$(jq -Rers '
         [scan("<script\\b[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"\\x27]([^\"\\x27]+)[\"\\x27]") | .[0]
             | select(test("(^|/)ifecaro[^/]*\\.js(\\?|$)"))][0] // empty

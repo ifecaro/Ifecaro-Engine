@@ -59,7 +59,7 @@ RUN rm -rf /app/dist /app/target/dx \
         mkdir -p /app/dist; \
         cp -r "$COPY_SOURCE"/. /app/dist/; \
     fi \
-    && printf '{\n  "git_sha": "%s",\n  "build_time": "%s",\n  "app_version": "%s"\n}\n' "$VCS_REF" "$BUILD_TIME" "$BUILD_VERSION" > /app/dist/version.json
+    && printf '{\n  "git_sha": "%s",\n  "build_time": "%s",\n  "app_version": "%s",\n  "runtime_deployment_config": true\n}\n' "$VCS_REF" "$BUILD_TIME" "$BUILD_VERSION" > /app/dist/version.json
 
 FROM alpine:3.20
 ARG VCS_REF=unknown
