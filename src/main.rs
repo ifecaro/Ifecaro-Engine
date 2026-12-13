@@ -28,7 +28,6 @@ use crate::{
 use dioxus::prelude::*;
 use dioxus::web;
 use dioxus::web::launch::launch_cfg;
-use dioxus_router::components::HistoryProvider;
 use dioxus_toastr::ToastProvider;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -114,16 +113,32 @@ fn init_dom_logger() {
 }
 
 fn main() {
+    let cfg = web::Config::new().rootname("app-root");
     #[cfg(target_arch = "wasm32")]
-    {
+    let cfg = {
         console_error_panic_hook::set_once();
         tracing_wasm::set_as_global_default();
         init_dom_logger();
+        let mount = match constants::config::deployment_base_path() {
+            Ok(mount) => mount,
+            Err(reason) => {
+                console::error_1(&reason.into());
+                if let Some(root) = web_sys::window()
+                    .and_then(|w| w.document())
+                    .and_then(|doc| doc.get_element_by_id("app-root"))
+                {
+                    root.set_text_content(Some(
+                        "部署路徑與環境不符，已停止連線。請確認網址或聯絡管理員。",
+                    ));
+                }
+                return;
+            }
+        };
         cache_initial_query_and_hash();
-    }
-
-    // 這裡一定要指定 root id = "app-root"
-    let cfg = web::Config::new().rootname("app-root");
+        // Install the public mount before Dioxus creates a default WebHistory.
+        // A second history would already have rewritten custom deployment URLs.
+        cfg.history(Rc::new(web::WebHistory::new(mount, true)))
+    };
     launch_cfg(App, cfg);
 }
 
@@ -133,7 +148,9 @@ fn App() -> Element {
 
     #[cfg(target_arch = "wasm32")]
     {
-        use crate::constants::config::{app_env_label, app_version_label, should_show_version_label};
+        use crate::constants::config::{
+            app_env_label, app_version_label, should_show_version_label,
+        };
 
         // WebHistory can temporarily strip the query before the route layout mounts.
         let show_version = use_hook(should_show_version_label);
@@ -151,12 +168,7 @@ fn App() -> Element {
                     ChapterProvider {
                         ParagraphProvider {
                             StoryProvider {
-                                HistoryProvider {
-                                    history: || -> Rc<dyn History> {
-                                        Rc::new(web::WebHistory::new(staging_prefix(), true))
-                                    },
-                                    Router::<Route> {}
-                                }
+                                Router::<Route> {}
                             }
                         }
                     }
@@ -330,26 +342,6 @@ fn should_show_node_runtime_demo() -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 fn should_show_node_runtime_demo() -> bool {
     false
-}
-
-#[cfg(target_arch = "wasm32")]
-fn staging_prefix() -> Option<String> {
-    let window = web_sys::window()?;
-    if let Some(prefix) = constants::config::deployment_base_path(&window) {
-        return Some(prefix);
-    }
-
-    let path = window.location().pathname().ok()?;
-    if path == "/staging" || path.starts_with("/staging/") {
-        Some("staging".to_string())
-    } else {
-        None
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn staging_prefix() -> Option<String> {
-    None
 }
 
 #[derive(Props, Clone, PartialEq)]

@@ -68,8 +68,9 @@ command -v ssh >/dev/null || fail 'Install OpenSSH in Termux with pkg install op
 
 # OpenSSH passes a command string to the VPS login shell. Quote each argument there.
 image="${IFECARO_IMAGE_REPO:-ghcr.io/ifecaro/ifecaro-engine}:$tag"
+frontend_script=$(cat "$(dirname "${BASH_SOURCE[0]}")/configure-frontend.sh")
 remote_command='bash -s --'
-for value in "$target" "$deploy_path" "$compose_file" "$image" "$expected_sha" "${public_url%/}"; do
+for value in "$target" "$deploy_path" "$compose_file" "$image" "$expected_sha" "${public_url%/}" "$frontend_script"; do
     remote_command+=" '${value//\'/\'\\\'\'}'"
 done
 
@@ -100,6 +101,7 @@ compose_file=$3
 tagged_image=$4
 expected_sha=$5
 public_url=$6
+frontend_script=$7
 
 for dependency in docker curl jq flock; do
     command -v "$dependency" >/dev/null || fail "Missing $dependency on the VPS."
@@ -273,7 +275,7 @@ if [[ $public_url != "$default_public_url" && $runtime_config != true ]]; then
     fail "A custom $target URL requires an image with runtime deployment configuration. Rebuild the frontend image first."
 fi
 deployment_meta=
-if [[ $runtime_config == true && ( $target == staging || $public_url != "$default_public_url" ) ]]; then
+if [[ $runtime_config == true ]]; then
     deployment_meta="<meta name=\"ifecaro-base-path\" content=\"$public_path\">"
 fi
 printf 'Verified frontend commit %s (%s)\n' "$revision" "$image_digest"
@@ -318,49 +320,7 @@ fi
 
 # Serve the app at its public mount point regardless of the build prefix.
 if [[ $target == staging || -n $deployment_meta ]]; then
-    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s -- "$public_path" "$deployment_meta" <<'FRONTEND_INDEX'
-set -eu
-cd /shared
-
-escape_replacement() {
-    printf '%s' "$1" | sed 's/[\\&#]/\\&/g'
-}
-
-prefix=$(escape_replacement "$1")
-built_prefix='((\./)?staging/)?(\./)?'
-sed -i -E "s#([\"'=])/${built_prefix}(assets/|tailwind\.css|manifest\.json)#\1${prefix}/\5#g" index.html
-if [ -n "$2" ]; then
-    meta_tag=$(escape_replacement "$2")
-    sed -i -E \
-        -e 's#<meta name="ifecaro-base-path" content="[^"]*">##g' \
-        -e "s#(<head([[:space:]][^>]*)?>)#\1${meta_tag}#" index.html
-    grep -Fq -- "$2" index.html
-else
-    sed -i -E \
-        -e 's|https://ifecaro.com/db/api|https://ifecaro.com/staging/db/api|g' \
-        -e 's|"/db/api"|"/staging/db/api"|g' -e "s|'/db/api'|'/staging/db/api'|g" index.html
-fi
-
-root_asset="(['\"])/${built_prefix}assets/"
-for loader in assets/ifecaro-*.js; do
-    [ -f "$loader" ] || continue
-    grep -Eq "$root_asset" "$loader" || continue
-
-    patched_loader=$(mktemp assets/.staging-loader.XXXXXX)
-    sed -E "s#$root_asset#\1${prefix}/assets/#g" "$loader" > "$patched_loader"
-    if cmp -s "$loader" "$patched_loader"; then
-        rm -f "$patched_loader"
-        continue
-    fi
-
-    # Give corrected bundles a new URL so an already cached loader cannot be reused.
-    fingerprint=$(sha256sum "$patched_loader" | cut -c1-12)
-    published_loader="${loader%.js}-staging-$fingerprint.js"
-    chmod 644 "$patched_loader"
-    mv "$patched_loader" "$published_loader"
-    sed -i "s#${loader%.js}\.js#$published_loader#g" index.html
-done
-FRONTEND_INDEX
+    "${compose[@]}" run -T -i --rm --no-deps --pull never --workdir /shared --entrypoint sh frontend -s -- "$public_path" "$deployment_meta" <<< "$frontend_script"
 fi
 
 "${compose[@]}" ps -a

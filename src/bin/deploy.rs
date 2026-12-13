@@ -515,7 +515,13 @@ fn rewrite_staging_base_url() -> Result<()> {
 }
 
 fn rewrite_staging_html_content(html: &str) -> String {
-    let mut rewritten = html.to_string();
+    let mut rewritten = html
+        .replace(r#"<meta name="ifecaro-base-path" content="/staging">"#, "")
+        .replacen(
+            "<head>",
+            r#"<head><meta name="ifecaro-base-path" content="/staging">"#,
+            1,
+        );
 
     let replacements = [
         (

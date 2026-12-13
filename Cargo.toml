@@ -38,6 +38,7 @@ web-sys = { version = "0.3.107", features = [
     "IdbObjectStoreParameters",
     "IdbIndexParameters",
     "Document",
+    "NodeList",
     "HtmlElement",
     "Element",
     "DomTokenList",

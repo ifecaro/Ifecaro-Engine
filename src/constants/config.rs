@@ -6,73 +6,107 @@ pub struct Language<'a> {
     pub code: &'a str,
 }
 
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn deployment_base_path(window: &web_sys::Window) -> Option<String> {
-    window
-        .document()?
-        .query_selector("meta[name=ifecaro-base-path]")
-        .ok()??
-        .get_attribute("content")
-        .filter(|path| path.is_empty() || (path.starts_with('/') && !path.starts_with("//")))
+// A deployment declares its public mount, never a backend host. The browser
+// path is authoritative even when an upstream proxy strips the prefix.
+#[cfg(any(test, target_arch = "wasm32"))]
+fn deployment_mount<'a>(
+    env: &str,
+    host: &str,
+    path: &str,
+    meta: Option<&'a str>,
+) -> Result<Option<&'a str>, &'static str> {
+    let staging = path == "/staging" || path.starts_with("/staging/");
+    let mount = match meta {
+        Some(value) => value.strip_suffix('/').unwrap_or(value),
+        None if staging => "/staging",
+        None if env == "staging" => return Err("Missing staging mount"),
+        None if env == "production" => "",
+        None => return Ok(None), // Local development may use a separate API.
+    };
+    if !mount.is_empty()
+        && (!mount.starts_with('/')
+            || mount[1..].split('/').any(|s| matches!(s, "" | "." | ".."))
+            || mount.contains(['?', '#', '\\'])
+            || mount.chars().any(char::is_whitespace)
+            || !path
+                .strip_prefix(mount)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with('/')))
+    {
+        return Err("Invalid deployment mount");
+    }
+    if staging && (mount != "/staging" || env == "production")
+        || env == "staging" && mount.is_empty() && host.trim_end_matches('.') == "ifecaro.com"
+    {
+        return Err("Deployment environment does not match this URL");
+    }
+    Ok(Some(mount))
 }
 
 #[cfg(target_arch = "wasm32")]
-fn deployed_api_url() -> Option<&'static str> {
-    static URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
-    URL.get_or_init(|| {
-        let window = web_sys::window()?;
-        let path = deployment_base_path(&window)?;
-        let origin = window.location().origin().ok()?;
-        Some(format!("{origin}{}/db/api", path.trim_end_matches('/')))
-    })
-    .as_deref()
+struct Deployment {
+    mount: String,
+    api: String,
+}
+
+#[cfg(target_arch = "wasm32")]
+fn deployment() -> Result<Option<&'static Deployment>, &'static str> {
+    static CONFIG: std::sync::OnceLock<Result<Option<Deployment>, &'static str>> =
+        std::sync::OnceLock::new();
+    CONFIG
+        .get_or_init(|| {
+            let window = web_sys::window().ok_or("Missing window")?;
+            let location = window.location();
+            let document = window.document().ok_or("Missing document")?;
+            let tags = document
+                .query_selector_all("meta[name=ifecaro-base-path]")
+                .map_err(|_| "Cannot read deployment mount")?;
+            let meta = match tags.length() {
+                0 => None,
+                1 => Some(
+                    tags.item(0)
+                        .and_then(|node| {
+                            wasm_bindgen::JsCast::dyn_into::<web_sys::Element>(node).ok()
+                        })
+                        .and_then(|tag| tag.get_attribute("content"))
+                        .ok_or("Missing mount content")?,
+                ),
+                _ => return Err("Duplicate deployment mounts"),
+            };
+            let origin = location.origin().map_err(|_| "Missing origin")?;
+            let host = location.hostname().map_err(|_| "Missing host")?;
+            let path = location.pathname().map_err(|_| "Missing pathname")?;
+            let Some(mount) = deployment_mount(app_env_label(), &host, &path, meta.as_deref())?
+            else {
+                return Ok(None);
+            };
+            Ok(Some(Deployment {
+                mount: mount.to_owned(),
+                api: format!("{origin}{mount}/db/api"),
+            }))
+        })
+        .as_ref()
+        .map(Option::as_ref)
+        .map_err(|error| *error)
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn deployment_base_path() -> Result<Option<String>, &'static str> {
+    deployment().map(|config| config.map(|d| d.mount.clone()))
 }
 
 pub fn base_api_url() -> &'static str {
     #[cfg(target_arch = "wasm32")]
-    if let Some(url) = deployed_api_url() {
-        return url;
+    if let Some(config) = deployment().expect("deployment validated before launch") {
+        return &config.api;
     }
 
-    let explicit_base = option_env!("VITE_BASE_API_URL").filter(|value| !value.trim().is_empty());
-
-    let staging_api_url = configured_staging_api_url();
-    let production_api_url = configured_production_api_url();
-
-    let app_env = app_env_label();
-
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window() {
-            let location = window.location();
-            let is_local_hostname = location
-                .hostname()
-                .ok()
-                .is_some_and(|hostname| hostname == "localhost" || hostname == "127.0.0.1");
-            let is_staging_path = location
-                .pathname()
-                .ok()
-                .is_some_and(|path| path == "/staging" || path.starts_with("/staging/"));
-
-            return resolve_base_api_url(
-                explicit_base,
-                staging_api_url,
-                production_api_url,
-                app_env,
-                is_local_hostname,
-                is_staging_path,
-            );
-        }
-    }
-
-    resolve_base_api_url(
-        explicit_base,
-        staging_api_url,
-        production_api_url,
-        app_env,
-        false,
-        false,
-    )
+    // Native clients and unmounted development builds keep the configured API.
+    option_env!("VITE_BASE_API_URL")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| match app_env_label() {
+            "production" => configured_production_api_url(),
+            _ => configured_staging_api_url(),
+        })
 }
 
 fn configured_staging_api_url() -> &'static str {
@@ -87,35 +121,6 @@ fn configured_production_api_url() -> &'static str {
         .or(option_env!("PRODUCTION_API_URL"))
         .filter(|value| !value.trim().is_empty())
         .unwrap_or("https://ifecaro.com/db/api")
-}
-
-fn resolve_base_api_url(
-    explicit_base: Option<&'static str>,
-    staging_api_url: &'static str,
-    production_api_url: &'static str,
-    app_env: &'static str,
-    is_local_hostname: bool,
-    is_staging_path: bool,
-) -> &'static str {
-    if is_staging_path {
-        return match explicit_base {
-            Some(base) if base != production_api_url => base,
-            _ => staging_api_url,
-        };
-    }
-
-    if let Some(base) = explicit_base {
-        return base;
-    }
-
-    if is_local_hostname {
-        return staging_api_url;
-    }
-
-    match app_env {
-        "production" => production_api_url,
-        _ => staging_api_url,
-    }
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -210,143 +215,57 @@ pub static LANGUAGES: [Language; 7] = [
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_base_api_url;
+    use super::deployment_mount;
 
     #[test]
-    fn defaults_to_staging_in_development() {
-        let actual = resolve_base_api_url(
-            None,
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "development",
-            false,
-            false,
-        );
-
-        assert_eq!(actual, "https://ifecaro.com/staging/db/api");
+    fn staging_paths_use_the_public_mount_even_without_metadata() {
+        for path in ["/staging", "/staging/", "/staging/zh-TW/dashboard"] {
+            for meta in [None, Some("/staging"), Some("/staging/")] {
+                assert_eq!(
+                    deployment_mount("staging", "ifecaro.com", path, meta),
+                    Ok(Some("/staging"))
+                );
+            }
+        }
     }
 
     #[test]
-    fn local_hostname_uses_staging_api() {
-        let actual = resolve_base_api_url(
-            None,
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "development",
-            true,
-            false,
-        );
-
-        assert_eq!(actual, "https://ifecaro.com/staging/db/api");
+    fn reject_conflicting_mounts_and_stripped_prefixes() {
+        for meta in [Some(""), Some("/"), Some("/preview"), Some("//staging")] {
+            assert!(deployment_mount("staging", "ifecaro.com", "/staging/en-US", meta).is_err());
+        }
+        for meta in [None, Some(""), Some("/staging")] {
+            assert!(deployment_mount("staging", "ifecaro.com", "/zh-TW", meta).is_err());
+            assert!(deployment_mount("production", "ifecaro.com", "/staging/", meta).is_err());
+        }
     }
 
     #[test]
-    fn explicit_base_url_overrides_local_hostname() {
-        let actual = resolve_base_api_url(
-            Some("https://example.com/custom/api"),
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "production",
-            true,
-            false,
+    fn custom_mounts_require_whole_path_segments() {
+        let resolve =
+            |path| deployment_mount("staging", "preview.example", path, Some("/team/test"));
+        assert_eq!(resolve("/team/test/en-US"), Ok(Some("/team/test")));
+        assert!(resolve("/team/testing/en-US").is_err());
+        assert_eq!(
+            deployment_mount("staging", "preview.example", "/", Some("")),
+            Ok(Some(""))
         );
-
-        assert_eq!(actual, "https://example.com/custom/api");
+        assert!(deployment_mount("staging", "preview.example", "/", None).is_err());
     }
 
     #[test]
-    fn empty_explicit_base_url_matches_unset_behavior() {
-        let explicit_base = Some("").filter(|value| !value.trim().is_empty());
-        let expected = resolve_base_api_url(
-            None,
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "production",
-            false,
-            false,
+    fn production_and_development_roots_are_distinct() {
+        assert_eq!(
+            deployment_mount("production", "ifecaro.com", "/staging-other", None),
+            Ok(Some(""))
         );
-        let actual = resolve_base_api_url(
-            explicit_base,
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "production",
-            false,
-            false,
+        assert_eq!(
+            deployment_mount("development", "localhost", "/", None),
+            Ok(None)
         );
-
-        assert_eq!(actual, expected);
-    }
-
-    #[test]
-    fn staging_path_uses_staging_api_even_in_production_build() {
-        let actual = resolve_base_api_url(
-            Some("https://ifecaro.com/db/api"),
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "production",
-            false,
-            true,
+        assert_eq!(
+            deployment_mount("development", "localhost", "/staging/", None),
+            Ok(Some("/staging"))
         );
-
-        assert_eq!(actual, "https://ifecaro.com/staging/db/api");
-    }
-
-    #[test]
-    fn staging_path_uses_configured_staging_api_when_production_base_is_compiled() {
-        let actual = resolve_base_api_url(
-            Some("https://api.example.com/production"),
-            "https://api.example.com/staging",
-            "https://api.example.com/production",
-            "production",
-            false,
-            true,
-        );
-
-        assert_eq!(actual, "https://api.example.com/staging");
-    }
-
-    #[test]
-    fn staging_path_preserves_non_production_explicit_base_url() {
-        let actual = resolve_base_api_url(
-            Some("https://api.example.com/staging"),
-            "https://api.example.com/staging",
-            "https://api.example.com/production",
-            "production",
-            false,
-            true,
-        );
-
-        assert_eq!(actual, "https://api.example.com/staging");
-    }
-
-    #[test]
-    fn production_without_explicit_base_url_uses_production_default() {
-        let actual = resolve_base_api_url(
-            None,
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "production",
-            false,
-            false,
-        );
-        let expected = "https://ifecaro.com/db/api";
-
-        assert_eq!(actual, expected);
-        assert!(!actual.is_empty());
-    }
-
-    #[test]
-    fn non_production_without_explicit_base_url_uses_staging_default() {
-        let actual = resolve_base_api_url(
-            None,
-            "https://ifecaro.com/staging/db/api",
-            "https://ifecaro.com/db/api",
-            "staging",
-            false,
-            false,
-        );
-
-        assert_eq!(actual, "https://ifecaro.com/staging/db/api");
-        assert!(!actual.is_empty());
     }
 }

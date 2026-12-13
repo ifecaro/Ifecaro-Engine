@@ -47,7 +47,7 @@
 
 | ID | 優先級 | 任務 | 狀態 | 查核結果與下一步 |
 |---|---|---|---|---|
-| IFC-101 | P0 | Staging 可用性與 Nginx 路由 | [待實作](docs/ROADMAP_AUDIT.md#staging) | 公開 Staging 會向正式 API 路徑發出請求。先隔離，再恢復編輯。 |
+| IFC-101 | P0 | Staging 可用性與 Nginx 路由 | [待驗收](docs/ROADMAP_AUDIT.md#staging) | 前端與部署工具已統一掛載路徑。[隔離測試](tests/frontend_mount.py) 覆蓋讀寫。線上路由和後端資料隔離仍待維運確認。 |
 | IFC-102 | P0 | GitHub Actions、GHCR、部署與回復機制 | [待驗收](docs/ROADMAP_AUDIT.md#delivery) | PR、push 與 GHCR 映像摘要已核對。部署入口有差異，仍缺整套回復演練。 |
 | IFC-103 | P0 | Production Nginx / PocketBase 暴露面與資料保護 | [受阻](docs/ROADMAP_AUDIT.md#security) | Compose 未限綁定 IP，文件有落差。缺實機規則、版本、資料隔離與還原證據。 |
 | IFC-104 | P0 | Contabo PHP 通知與實際安裝情況 | [受阻](docs/ROADMAP_AUDIT.md#php) | 缺 Contabo 通知原文、主機套件與容器清冊。 |

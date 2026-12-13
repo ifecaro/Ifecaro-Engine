@@ -585,11 +585,15 @@ ssh <DEPLOY_USER>@<DEPLOY_HOST> "docker exec nginx sh -lc 'nginx -T | sed -n \"1
 - If you add a prefix (e.g. `v<version>` or any other prefix), keep the same underlying version from `Cargo.toml` and include the prefix in `GHCR_TAG`.
   - Example with `v` prefix: `GHCR_TAG=v{version}` (matches `Cargo.toml` version `{version}`).
 - The deploy tool can generate tags from `GHCR_TAG_FORMAT` (e.g. `v{version}`) when `GHCR_TAG` is not set, using the build-time `CARGO_PKG_VERSION`.
-- CI now builds **two frontend image variants** with environment-specific API URLs baked at build time:
-  - staging: `ghcr.io/.../ifecaro-engine:latest-staging` (default `VITE_BASE_API_URL=https://ifecaro.com/staging/db/api`)
-  - production: `ghcr.io/.../ifecaro-engine:latest` (default `VITE_BASE_API_URL=https://ifecaro.com/db/api`)
+- CI now builds **two frontend image variants** with public mounts in the generated HTML:
+  - staging: `ghcr.io/.../ifecaro-engine:latest-staging` (default mount `/staging`)
+  - production: `ghcr.io/.../ifecaro-engine:latest` (default root mount)
 
 
+
+The router and PocketBase client share the public mount from `<meta name="ifecaro-base-path">`. Deployed clients use the page origin plus the mount and `/db/api`. Compile-time API overrides apply only to native clients and unmounted development builds. For a separate staging host at its root, set `STAGING_PUBLIC_URL` in Termux and keep `scripts/configure-frontend.sh` beside the launcher. The generated empty mount explicitly selects that host's root. A staging build on the production root or with a mismatched mount stops before loading data.
+
+To test an isolated web build, run `VITE_APP_ENV=staging dx build --locked --platform web --bin ifecaro --base-path staging`, then `python tests/frontend_mount.py target/dx/ifecaro/debug/web/public staging` with Playwright and Chromium installed. For production, change both environment arguments to `production` and omit `--base-path staging`. The test intercepts all browser requests and serves local files and synthetic records.
 
 ### Standalone Remote Deploy Binary
 
@@ -612,7 +616,7 @@ By default it loads `.env.staging` for `staging` and `.env.production` for `prod
 |------|---------|------------|
 | Frontend URL | `https://ifecaro.com/staging` | `https://ifecaro.com/` |
 | Frontend build env | `VITE_APP_ENV=staging` | `VITE_APP_ENV=production` |
-| Frontend API base | `VITE_BASE_API_URL=https://ifecaro.com/staging/db/api` | `VITE_BASE_API_URL=https://ifecaro.com/db/api` |
+| Frontend API base | Same origin, `/staging/db/api` | Same origin, `/db/api` |
 | Visible environment marker | `ENV=staging` shown in app footer | `ENV=production` shown in app footer |
 | PocketBase / API endpoint | `https://ifecaro.com/staging/db/api` (or `STAGING_API_URL`) | `https://ifecaro.com/db/api` (or `PRODUCTION_API_URL`) |
 | Database / data volume | Staging PocketBase container + staging volume/data directory | Production PocketBase container + production volume/data directory |
@@ -939,7 +943,7 @@ cargo test --test dashboard_benchmark_tests    # Dashboard performance tests (11
 ### GitHub Actions builds
 
 - [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, receives new commits, or changes draft status. The read-only job runs `cargo check --locked --all-targets` and `cargo test --locked --no-fail-fast -- --test-threads=1` before building the Dioxus web app in release mode with the checked-in Tailwind stylesheet.
-- After those checks pass, both Draft and Ready for review PRs from the same repository publish a staging image to GHCR. A separate job builds `Dockerfile.frontend` with the staging environment’s `STAGING_API_URL` and tags the image `pr-<number>-<head-sha>-staging`. It checks the image labels, API URL and `version.json` by digest before updating `latest-staging`. Only this job has package write access. Fork PRs and runs triggered by Dependabot stop after the read-only checks.
+- After those checks pass, both Draft and Ready for review PRs from the same repository publish a staging image to GHCR. A separate job builds `Dockerfile.frontend` with the `/staging` mount and tags the image `pr-<number>-<head-sha>-staging`. It checks the image labels, public mount and `version.json` by digest before updating `latest-staging`. Only this job has package write access. Fork PRs and runs triggered by Dependabot stop after the read-only checks.
 - [CI](.github/workflows/ci.yml) builds and publishes the development, staging and production images to GHCR on pushes to `main` or `master`, including merged pull requests.
 
 Open the pull request’s **Checks** tab or the repository’s **Actions** tab to inspect build logs. Pushing a new commit to the same PR cancels any unfinished PR build.

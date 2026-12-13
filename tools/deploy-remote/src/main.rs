@@ -235,13 +235,15 @@ fn rewrite_staging_base_url_on_remote(
 }
 
 fn build_staging_base_url_rewrite_command(compose_project_name: &str) -> String {
-    let inner_script = r#"index=/shared/index.html && [ -f "$index" ] && sed -i -e "s|https://ifecaro.com/db/api|https://ifecaro.com/staging/db/api|g" -e "s|\"/db/api\"|\"/staging/db/api\"|g" -e "s|'/db/api'|'/staging/db/api'|g" -e "s|\"/assets/|\"/staging/assets/|g" -e "s|'/assets/|'/staging/assets/|g" -e "s|=/assets/|=/staging/assets/|g" -e "s|\"/tailwind.css\"|\"/staging/tailwind.css\"|g" -e "s|'/tailwind.css'|'/staging/tailwind.css'|g" -e "s|=/tailwind.css|=/staging/tailwind.css|g" -e "s|\"/manifest.json\"|\"/staging/manifest.json\"|g" -e "s|'/manifest.json'|'/staging/manifest.json'|g" -e "s|=/manifest.json|=/staging/manifest.json|g" "$index""#;
+    let inner_script = include_str!("../../../scripts/configure-frontend.sh");
+    let meta = r#"<meta name="ifecaro-base-path" content="/staging">"#;
     let volume_name = resolve_staging_frontend_assets_volume_name(compose_project_name);
 
     format!(
-        "docker run --rm -v {}:/shared alpine:3.20 sh -lc {}",
+        "docker run --rm -v {}:/shared -w /shared alpine:3.20 sh -c {} sh /staging {}",
         shell_escape(&volume_name),
-        shell_escape(inner_script)
+        shell_escape(inner_script),
+        shell_escape(meta)
     )
 }
 
@@ -889,19 +891,10 @@ mod tests {
     fn staging_base_url_rewrite_command_targets_shared_index_and_volume() {
         let command = build_staging_base_url_rewrite_command("ifecaro-staging");
 
-        assert!(command.contains("docker run --rm -v 'ifecaro-staging_frontend_assets_staging':/shared alpine:3.20 sh -lc '"));
-        assert!(command.contains("index=/shared/index.html"));
-        assert!(command.contains("\"$index\""));
-        assert!(command.contains("https://ifecaro.com/staging/db/api"));
-        assert!(command.contains("/staging/db/api"));
-        assert!(command.contains("/staging/assets/"));
-        assert!(command.contains(r#"\"/tailwind.css\"|\"/staging/tailwind.css\""#));
-        assert!(command.contains("/staging/tailwind.css"));
-        assert!(command.contains("s|=/tailwind.css|=/staging/tailwind.css|g"));
-        assert!(command.contains(r#"\"/manifest.json\"|\"/staging/manifest.json\""#));
-        assert!(command.contains("/staging/manifest.json"));
-        assert!(command.contains("s|=/manifest.json|=/staging/manifest.json|g"));
-        assert!(!command.contains("\\\n"));
+        assert!(command.contains("docker run --rm -v 'ifecaro-staging_frontend_assets_staging':/shared -w /shared alpine:3.20 sh -c '"));
+        assert!(command.contains("test -f index.html"));
+        assert!(command
+            .ends_with(r#"sh /staging '<meta name="ifecaro-base-path" content="/staging">'"#));
     }
 
     #[test]

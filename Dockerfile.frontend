@@ -36,6 +36,7 @@ COPY Cargo.toml Cargo.lock Dioxus.toml build.rs ./
 COPY .cargo ./.cargo
 COPY tailwind.config.js ./
 COPY index.html ./
+COPY scripts/configure-frontend.sh /app/configure-frontend.sh
 COPY public ./public
 COPY i18n ./i18n
 COPY src ./src
@@ -59,6 +60,9 @@ RUN rm -rf /app/dist /app/target/dx \
         mkdir -p /app/dist; \
         cp -r "$COPY_SOURCE"/. /app/dist/; \
     fi \
+    && prefix="" \
+    && if [ "$VITE_APP_ENV" = staging ]; then prefix=/staging; fi \
+    && (cd /app/dist && sh /app/configure-frontend.sh "$prefix" "<meta name=\"ifecaro-base-path\" content=\"$prefix\">") \
     && printf '{\n  "git_sha": "%s",\n  "build_time": "%s",\n  "app_version": "%s",\n  "runtime_deployment_config": true\n}\n' "$VCS_REF" "$BUILD_TIME" "$BUILD_VERSION" > /app/dist/version.json
 
 FROM alpine:3.20
