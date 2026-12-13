@@ -1,5 +1,4 @@
 use dioxus::prelude::*;
-use dioxus_core::NoOpMutations;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 #[cfg(target_arch = "wasm32")]
@@ -124,7 +123,8 @@ pub fn Dropdown<T: Clone + PartialEq + 'static>(props: DropdownProps<T>) -> Elem
         button_class
     };
     let label_class = props.label_class.clone().unwrap_or_else(|| {
-        "block text-sm font-medium text-gray-700 dark:text-gray-300 paper:text-[#374151] mb-2".to_string()
+        "block text-sm font-medium text-gray-700 dark:text-gray-300 paper:text-[#374151] mb-2"
+            .to_string()
     });
 
     let width_class = props
@@ -246,41 +246,26 @@ pub fn Dropdown<T: Clone + PartialEq + 'static>(props: DropdownProps<T>) -> Elem
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dioxus::prelude::*;
 
     #[test]
-    #[ignore]
     fn test_dropdown_default_max_width() {
-        let props = DropdownProps::<String> {
-            label: "Test".to_string(),
-            label_class: None,
-            value: "".to_string(),
-            options: vec!["A".to_string(), "B".to_string()],
-            is_open: true,
-            search_query: "".to_string(),
-            on_toggle: EventHandler::new(|_| {}),
-            on_search: EventHandler::new(|_| {}),
-            on_select: EventHandler::new(|_| {}),
-            display_fn: |s: &String| s.clone(),
-            has_error: false,
-            class: String::new(),
-            search_placeholder: "Search...".to_string(),
-            button_class: None,
-            dropdown_class: String::new(),
-            search_input_class: String::new(),
-            option_class: String::new(),
-            disabled: false,
-            required: false,
-            show_arrow: true,
-            dropdown_width: None,
-            dropdown_position: None,
-            show_search: true,
-            is_desktop: true,
-        };
-
-        let mut dom = VirtualDom::new_with_props(Dropdown::<String>, props);
-        let mut mutations = NoOpMutations;
-        dom.rebuild(&mut mutations);
+        let mut dom = VirtualDom::new(|| {
+            rsx! {
+                Dropdown::<String> {
+                    label: "Test",
+                    value: "",
+                    options: vec!["A".to_string(), "B".to_string()],
+                    is_open: true,
+                    search_query: "",
+                    on_toggle: |_| {},
+                    on_search: |_| {},
+                    on_select: |_| {},
+                    display_fn: String::clone,
+                    is_desktop: true,
+                }
+            }
+        });
+        dom.rebuild_in_place();
         let html = dioxus_ssr::render(&dom);
         assert!(
             html.contains("max-w-[60vw]"),

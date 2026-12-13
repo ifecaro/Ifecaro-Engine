@@ -1,0 +1,139 @@
+name: PR build
+
+on:
+  pull_request:
+    branches: [main, master]
+    types: [opened, synchronize, reopened, converted_to_draft, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Check Rust and build the web app
+    runs-on: ubuntu-latest
+    env:
+      SKIP_TAILWIND: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cargo check
+        run: cargo check --locked --all-targets
+
+      # Run timing-sensitive dashboard tests without competing test threads.
+      - name: Run the Rust test suite
+        run: cargo test --locked --no-fail-fast -- --test-threads=1
+
+      # Match the publishing workflow's CLI version without compiling it on every PR.
+      - name: Install Dioxus CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/DioxusLabs/dioxus/releases/download/v0.7.9/dx-x86_64-unknown-linux-gnu.tar.gz -o dx.tar.gz
+          echo '3b132551b480bc96f938f9f0d37936ee1190f994977539dcc347eaf38540d005  dx.tar.gz' | sha256sum --check
+          tar -xzf dx.tar.gz dx
+          chmod +x dx
+
+      - name: Dioxus web build (release)
+        run: '"$RUNNER_TEMP/dx" build --locked --release --platform web --bin ifecaro'
+
+  publish-staging:
+    name: Publish PR staging image
+    needs: build
+    # Draft and ready-for-review PRs follow the same staging flow.
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    environment: staging
+    permissions:
+      contents: read
+      packages: write
+    env:
+      PR_SHA: ${{ github.event.pull_request.head.sha }}
+      PR_TAG: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-staging
+      STAGING_API_URL: ${{ vars.STAGING_API_URL }}
+    steps:
+      # Use the exact commit the deploy script will check, not GitHub's test merge.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Prepare staging image metadata
+        run: |
+          : "${STAGING_API_URL:?Set STAGING_API_URL in the staging environment}"
+          echo "::add-mask::$STAGING_API_URL"
+          version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="ifecaro") | .version')
+          {
+            echo "FRONTEND_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ifecaro-engine"
+            echo "BUILD_VERSION=$version"
+            echo "BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          } >> "$GITHUB_ENV"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build and push the commit-specific staging image
+        id: image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile.frontend
+          push: true
+          tags: ${{ env.FRONTEND_IMAGE }}:${{ env.PR_TAG }}
+          build-args: |
+            VCS_REF=${{ env.PR_SHA }}
+            BUILD_VERSION=${{ env.BUILD_VERSION }}
+            BUILD_TIME=${{ env.BUILD_TIME }}
+            VITE_APP_ENV=staging
+            VITE_BASE_API_URL=${{ env.STAGING_API_URL }}
+            VITE_STAGING_API_URL=${{ env.STAGING_API_URL }}
+          labels: |
+            org.opencontainers.image.revision=${{ env.PR_SHA }}
+            org.opencontainers.image.version=${{ env.BUILD_VERSION }}
+            org.opencontainers.image.environment=staging
+          cache-from: type=gha,scope=ifecaro-frontend-buildx-staging
+          cache-to: type=gha,mode=max,scope=ifecaro-frontend-buildx-staging
+
+      - name: Verify the published image before updating latest-staging
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          image_ref="$FRONTEND_IMAGE@${DIGEST:?Missing image digest}"
+          docker pull "$image_ref"
+          docker image inspect "$image_ref" | jq -e --arg sha "$PR_SHA" '
+            .[0].Config.Labels | .["org.opencontainers.image.environment"] == "staging"
+              and .["org.opencontainers.image.revision"] == $sha'
+          container_id=$(docker create "$image_ref")
+          trap 'docker rm -f "$container_id" >/dev/null' EXIT
+          docker cp "$container_id:/dist" "$RUNNER_TEMP/dist"
+          jq -e --arg sha "$PR_SHA" '.git_sha == $sha and .runtime_deployment_config == true' "$RUNNER_TEMP/dist/version.json"
+          grep -raqF -- "$STAGING_API_URL" "$RUNNER_TEMP/dist"
+          echo "Verified $image_ref"
+
+      - name: Update latest-staging and show the pinned deployment command
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          docker buildx imagetools create --prefer-index=false --tag "$FRONTEND_IMAGE:latest-staging" "$FRONTEND_IMAGE@$DIGEST"
+          {
+            printf 'Published `%s:%s` and `latest-staging` at `%s`.\n\n' "$FRONTEND_IMAGE" "$PR_TAG" "$DIGEST"
+            printf '```bash\nbash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging %s %s\n```\n' "$PR_TAG" "$PR_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"

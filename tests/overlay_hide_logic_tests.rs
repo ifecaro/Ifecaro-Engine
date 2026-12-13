@@ -2,21 +2,25 @@ use ifecaro::components::story_content::should_show_choices_on_overlay_hide;
 
 #[test]
 fn overlay_hide_logic_respects_non_scrollable_tolerance() {
-    // Case 1: Overlay still visible — should never show
+    // Desktop Chromium can report extra space even for a short passage.
+    for (gap, expected) in [(0, true), (150, true), (400, true), (401, false)] {
+        assert_eq!(
+            should_show_choices_on_overlay_hide(false, false, true, 500 + gap, 500),
+            expected,
+            "scroll height exceeds the viewport by {gap}px"
+        );
+    }
+}
+
+#[test]
+fn overlay_takes_precedence_and_revealed_choices_stay_visible_after_dismissal() {
     assert!(!should_show_choices_on_overlay_hide(
-        true, false, true, 400, 400
+        true, true, true, 500, 500
     ));
-
-    // Case 2: Already shown once — should always show regardless of heights
     assert!(should_show_choices_on_overlay_hide(
-        false, true, true, 600, 800
+        false, true, false, 1500, 500
     ));
-
-    // Case 3: Not scrollable (difference within tolerance) — should show
-    let tolerance_case = should_show_choices_on_overlay_hide(false, false, true, 550, 500);
-    assert!(tolerance_case);
-
-    // Case 4: Scrollable (difference larger than tolerance) — should NOT show
-    let scrollable_case = should_show_choices_on_overlay_hide(false, false, true, 650, 500);
-    assert!(!scrollable_case);
+    assert!(!should_show_choices_on_overlay_hide(
+        false, false, false, 500, 500
+    ));
 }

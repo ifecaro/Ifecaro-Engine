@@ -34,6 +34,7 @@ Ifecaro Engine is a sophisticated web application for creating and managing inte
 - ♿ Accessibility-first approach
 - 🔄 Real-time state management
 - 💾 IndexedDB integration for offline support
+- The reading guide opens on your first visit to a story. To see it again, choose **Settings → Replay guide** on the story page.
 - 📖 **Advanced Reader Mode with Smart Auto-Expansion**
   - 🎯 Automatic random choice selection
   - 🔄 Continuous story path expansion until completion
@@ -354,6 +355,10 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 既有部署會從 VPS 上的 `nginx-staging` 或 `ifecaro-production` 專案的 `nginx` 自動取得 Compose 目錄和設定檔。首次部署的預設目錄是 SSH 帳號家目錄下的 `ifecaro-staging` 或 `ifecaro`，並使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，可在 Termux 的 `~/.config/ifecaro/deploy.sh` 設定 `STAGING_DEPLOY_PATH`、`DEPLOY_PATH`、`STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE`。PocketBase 金鑰及其他 Compose 設定由 VPS 上的 `.env.staging`、`.env.production` 或 `.env` 提供。
 
 預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。公開網址的路徑若含有 `&`、引號、角括號或反斜線，請使用百分比編碼。
+
+同一儲存庫中以 `main` 或 `master` 為目標的 PR，無論是 Draft 或 Ready for review，每次推送新 commit 或切換草稿狀態，都會在檢查通過後自動發布 staging 映像到 GHCR。Fork PR 和 Dependabot 觸發的建置只執行唯讀檢查。
+
+這些 PR 和主分支共用 `latest-staging`，後續建置可能更新這個標籤。測試特定 PR 時，請從 GitHub Actions 的 **PR build** 摘要複製部署指令。指令會指定 `pr-<PR 編號>-<完整 SHA>-staging` 並核對該 commit。建置完成後仍需手動部署。
 
 公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
 
@@ -931,23 +936,13 @@ cargo test --test dashboard_benchmark_tests    # Dashboard performance tests (11
 - **Automated Deployment**: Tests must pass before deployment
 - **Dashboard Validation**: Specialized Dashboard tests integrated into CI pipeline
 
-### GitHub Actions CI Workflow
+### GitHub Actions builds
 
-This repository includes a GitHub Actions workflow that validates compilation on every push and pull request by running `cargo check` and a release build with Tailwind compilation skipped in CI.
+- [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, receives new commits, or changes draft status. The read-only job runs `cargo check --locked --all-targets` and `cargo test --locked --no-fail-fast -- --test-threads=1` before building the Dioxus web app in release mode with the checked-in Tailwind stylesheet.
+- After those checks pass, both Draft and Ready for review PRs from the same repository publish a staging image to GHCR. A separate job builds `Dockerfile.frontend` with the staging environment’s `STAGING_API_URL` and tags the image `pr-<number>-<head-sha>-staging`. It checks the image labels, API URL and `version.json` by digest before updating `latest-staging`. Only this job has package write access. Fork PRs and runs triggered by Dependabot stop after the read-only checks.
+- [CI](.github/workflows/ci.yml) builds and publishes the development, staging and production images to GHCR on pushes to `main` or `master`, including merged pull requests.
 
-#### Usage Steps
-
-1. **Enable GitHub Actions**  
-   Make sure Actions are enabled in your GitHub repository settings.
-
-2. **Push or open a pull request**  
-   Any push to any branch, or a new pull request, will automatically trigger the workflow.
-
-3. **Monitor CI results**  
-   Go to the **Actions** tab in GitHub to see the job status and logs for `cargo check --all-targets` and `cargo build --release --all-targets`.
-
-4. **Troubleshoot failures**  
-   If the workflow fails, review the logs, fix issues locally, and push updates to rerun CI.
+Open the pull request’s **Checks** tab or the repository’s **Actions** tab to inspect build logs. Pushing a new commit to the same PR cancels any unfinished PR build.
 
 ## 📁 Project Structure
 
