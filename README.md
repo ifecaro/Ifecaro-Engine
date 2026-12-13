@@ -931,23 +931,12 @@ cargo test --test dashboard_benchmark_tests    # Dashboard performance tests (11
 - **Automated Deployment**: Tests must pass before deployment
 - **Dashboard Validation**: Specialized Dashboard tests integrated into CI pipeline
 
-### GitHub Actions CI Workflow
+### GitHub Actions builds
 
-This repository includes a GitHub Actions workflow that validates compilation on every push and pull request by running `cargo check` and a release build with Tailwind compilation skipped in CI.
+- [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, or receives new commits. Drafts are included. The job runs `cargo check --locked --all-targets` and a release build of the Dioxus web app using the checked-in Tailwind stylesheet. It has read-only repository access and does not publish images.
+- [CI](.github/workflows/ci.yml) builds and publishes the development, staging and production images to GHCR on pushes to `main` or `master`, including merged pull requests.
 
-#### Usage Steps
-
-1. **Enable GitHub Actions**  
-   Make sure Actions are enabled in your GitHub repository settings.
-
-2. **Push or open a pull request**  
-   Any push to any branch, or a new pull request, will automatically trigger the workflow.
-
-3. **Monitor CI results**  
-   Go to the **Actions** tab in GitHub to see the job status and logs for `cargo check --all-targets` and `cargo build --release --all-targets`.
-
-4. **Troubleshoot failures**  
-   If the workflow fails, review the logs, fix issues locally, and push updates to rerun CI.
+Open the pull request’s **Checks** tab or the repository’s **Actions** tab to inspect build logs. Pushing a new commit to the same PR cancels any unfinished PR build.
 
 ## 📁 Project Structure
 

@@ -1,0 +1,45 @@
+name: PR build
+
+on:
+  pull_request:
+    branches: [main, master]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-build-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Check Rust and build the web app
+    runs-on: ubuntu-latest
+    env:
+      SKIP_TAILWIND: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@1.95.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Cargo check
+        run: cargo check --locked --all-targets
+
+      # Match the publishing workflow's CLI version without compiling it on every PR.
+      - name: Install Dioxus CLI
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/DioxusLabs/dioxus/releases/download/v0.7.9/dx-x86_64-unknown-linux-gnu.tar.gz -o dx.tar.gz
+          echo '3b132551b480bc96f938f9f0d37936ee1190f994977539dcc347eaf38540d005  dx.tar.gz' | sha256sum --check
+          tar -xzf dx.tar.gz dx
+          chmod +x dx
+
+      - name: Dioxus web build (release)
+        run: '"$RUNNER_TEMP/dx" build --locked --release --platform web --bin ifecaro'
