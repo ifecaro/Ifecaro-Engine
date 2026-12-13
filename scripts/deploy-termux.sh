@@ -30,6 +30,7 @@ fi
 case $target in
     staging)
         ssh_profile=${STAGING_SSH_PROFILE:-ifecaro-staging}
+        ssh_key=${STAGING_SSH_KEY_FILE:-}
         deploy_path=${STAGING_DEPLOY_PATH:-}
         compose_file=${STAGING_DEPLOY_COMPOSE_FILE:-}
         public_url=${STAGING_PUBLIC_URL:-https://ifecaro.com/staging}
@@ -37,8 +38,9 @@ case $target in
         ;;
     production)
         ssh_profile=${SSH_PROFILE:-ifecaro-production}
-        deploy_path=${DEPLOY_PATH:-ifecaro}
-        compose_file=${DEPLOY_COMPOSE_FILE:-docker-compose.production.yml}
+        ssh_key=${PRODUCTION_SSH_KEY_FILE:-}
+        deploy_path=${DEPLOY_PATH:-}
+        compose_file=${DEPLOY_COMPOSE_FILE:-}
         public_url=${PRODUCTION_PUBLIC_URL:-https://ifecaro.com}
         default_tag=latest
         ;;
@@ -63,9 +65,9 @@ printf 'Deploying %s from %s via %s\n' "$target" "$image" "$ssh_profile"
 ssh_options=(-T -o StrictHostKeyChecking=yes -o ConnectTimeout=15
     -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
 # SSH uses the local terminal for authentication prompts while stdin carries the script.
-if [[ $target == staging && -n ${STAGING_SSH_KEY_FILE:-} ]]; then
-    [[ -r $STAGING_SSH_KEY_FILE ]] || fail "SSH key file is not readable: $STAGING_SSH_KEY_FILE"
-    ssh_options+=(-i "$STAGING_SSH_KEY_FILE" -o IdentitiesOnly=yes -o IdentityAgent=none
+if [[ -n $ssh_key ]]; then
+    [[ -r $ssh_key ]] || fail "SSH key file is not readable: $ssh_key"
+    ssh_options+=(-i "$ssh_key" -o IdentitiesOnly=yes -o IdentityAgent=none
         -o ControlPath=none -o PreferredAuthentications=publickey -o BatchMode=yes)
 elif ! ( : </dev/tty ) 2>/dev/null; then
     ssh_options+=(-o BatchMode=yes)
@@ -91,27 +93,36 @@ for dependency in docker curl jq flock; do
     command -v "$dependency" >/dev/null || fail "Missing $dependency on the VPS."
 done
 compose_project="ifecaro-$target"
+nginx_container=nginx
+default_deploy_path=ifecaro
+if [[ $target == staging ]]; then
+    nginx_container=nginx-staging
+    default_deploy_path=ifecaro-staging
+fi
 detected_project=
 base_files=()
-if [[ $target == staging && -z $deploy_path ]] && existing_nginx=$(docker inspect --type container nginx-staging 2>/dev/null); then
+if [[ -z $deploy_path ]] && existing_nginx=$(docker inspect --type container "$nginx_container" 2>/dev/null); then
     labels=$(jq -ce '.[0].Config.Labels | select(.["com.docker.compose.service"] == "nginx")' \
-        <<< "$existing_nginx") || fail 'nginx-staging is missing its Compose service label.'
+        <<< "$existing_nginx") || fail "$nginx_container is missing its Compose service label."
     detected_project=$(jq -er '.["com.docker.compose.project"] | strings | select(length > 0)' <<< "$labels") \
-        || fail 'Could not detect the staging Compose project.'
-    if [[ $detected_project != ifecaro-staging ]]; then
+        || fail "Could not detect the $target Compose project."
+    if [[ $target == production && $detected_project != "$compose_project" ]]; then
+        fail "$nginx_container belongs to $detected_project, expected $compose_project. Set DEPLOY_PATH to select a different production setup."
+    fi
+    if [[ $target == staging && $detected_project != ifecaro-staging ]]; then
         jq -e 'any(.[0].HostConfig.PortBindings["80/tcp"][]?; .HostPort == "18080")' \
             <<< "$existing_nginx" >/dev/null || fail 'Detected a custom staging project without host port 18080.'
     fi
     deploy_path=$(jq -er '.["com.docker.compose.project.working_dir"] | strings | select(startswith("/"))' <<< "$labels") \
-        || fail 'Could not detect the staging deployment directory.'
+        || fail "Could not detect the $target deployment directory."
     if [[ -z $compose_file ]]; then
         files=$(jq -r '.["com.docker.compose.project.config_files"] // ""' <<< "$labels")
         IFS=, read -r -a base_files <<< "$files"
     fi
     compose_project=$detected_project
-    printf 'Found staging Compose project %s in %s\n' "$compose_project" "$deploy_path"
+    printf 'Found %s Compose project %s in %s\n' "$target" "$compose_project" "$deploy_path"
 fi
-deploy_path=${deploy_path:-ifecaro-staging}
+deploy_path=${deploy_path:-$default_deploy_path}
 if [[ -n $compose_file || ${#base_files[@]} -eq 0 ]]; then
     base_files=("${compose_file:-docker-compose.$target.yml}")
 fi
@@ -241,8 +252,8 @@ if [[ $legacy_staging_project == true ]]; then
         and any(.ports[]?; .target == 80 and (.published | tostring) == "18080")' \
         <<< "$compose_model" >/dev/null || fail 'Saved staging project must define nginx-staging on host port 18080.'
 elif [[ -n $detected_project ]]; then
-    jq -e '.services.nginx.container_name == "nginx-staging"' <<< "$compose_model" >/dev/null \
-        || fail 'Detected staging Compose files must define nginx-staging.'
+    jq -e --arg container "$nginx_container" '.services.nginx.container_name == $container' \
+        <<< "$compose_model" >/dev/null || fail "Detected $target Compose files must define $nginx_container."
 fi
 
 if pull_output=$("${compose[@]}" pull pocketbase 2>&1); then

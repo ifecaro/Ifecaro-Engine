@@ -351,7 +351,7 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging
 bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 ```
 
-既有的 staging 部署會從 VPS 上的 `nginx-staging` 自動取得 Compose 專案、目錄和設定檔。首次部署的預設目錄是 SSH 帳號家目錄下的 `ifecaro-staging` 或 `ifecaro`，並使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，可在 Termux 的 `~/.config/ifecaro/deploy.sh` 設定 `STAGING_DEPLOY_PATH`、`DEPLOY_PATH`、`STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE`。PocketBase 金鑰及其他 Compose 設定由 VPS 上的 `.env.staging`、`.env.production` 或 `.env` 提供。
+既有部署會從 VPS 上的 `nginx-staging` 或 `ifecaro-production` 專案的 `nginx` 自動取得 Compose 目錄和設定檔。首次部署的預設目錄是 SSH 帳號家目錄下的 `ifecaro-staging` 或 `ifecaro`，並使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，可在 Termux 的 `~/.config/ifecaro/deploy.sh` 設定 `STAGING_DEPLOY_PATH`、`DEPLOY_PATH`、`STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE`。PocketBase 金鑰及其他 Compose 設定由 VPS 上的 `.env.staging`、`.env.production` 或 `.env` 提供。
 
 預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。
 
@@ -361,13 +361,16 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
 
-要從 Android 桌面點一下部署 staging，請從與 Termux 相同的來源安裝 Termux:Widget，再在 Termux 執行一次下列設定。腳本會為捷徑建立一把存放在 Termux 私有目錄的 Ed25519 金鑰，使用你既有的 SSH 登入方式將公鑰加入 VPS。安裝公鑰時依提示輸入 VPS 密碼，後續捷徑使用這把免解鎖的金鑰登入。
+要從 Android 桌面點一下部署，請從與 Termux 相同的來源安裝 Termux:Widget，再為想使用的環境在 Termux 執行一次下列設定。腳本會為各環境的捷徑建立獨立 Ed25519 金鑰，存放在 Termux 私有目錄，並使用你既有的 SSH 登入方式將公鑰加入 VPS。安裝公鑰時依提示輸入 VPS 密碼，後續捷徑使用各自的免解鎖金鑰登入。
 
 ```bash
-bash ~/Ifecaro-Engine/scripts/setup-termux-staging.sh
+bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh staging
+bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh production
 ```
 
-完成後，在 Android 桌面長按空白處，加入 Termux:Widget 小工具並點選 `ifecaro-staging`。捷徑會開啟 Termux 執行 staging 部署並顯示結果。
+兩個環境位於同一台 VPS 且使用相同 SSH 帳號時，也可以用 `SSH_PROFILE=ifecaro-staging bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh production` 沿用現有的 SSH 別名設定 production 捷徑。
+
+完成後，在 Android 桌面長按空白處，加入或重新整理 Termux:Widget 小工具。點 `ifecaro-staging` 或 `ifecaro-production` 就會開啟 Termux 執行對應環境的部署並顯示結果。
 
 ### Configuration
 
