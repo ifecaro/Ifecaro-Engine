@@ -30,8 +30,8 @@ fi
 case $target in
     staging)
         ssh_profile=${STAGING_SSH_PROFILE:-ifecaro-staging}
-        deploy_path=${STAGING_DEPLOY_PATH:-ifecaro-staging}
-        compose_file=${STAGING_DEPLOY_COMPOSE_FILE:-docker-compose.staging.yml}
+        deploy_path=${STAGING_DEPLOY_PATH:-}
+        compose_file=${STAGING_DEPLOY_COMPOSE_FILE:-}
         public_url=${STAGING_PUBLIC_URL:-https://ifecaro.com/staging}
         default_tag=latest-staging
         ;;
@@ -86,30 +86,72 @@ public_url=$6
 for dependency in docker curl jq flock; do
     command -v "$dependency" >/dev/null || fail "Missing $dependency on the VPS."
 done
+compose_project="ifecaro-$target"
+detected_project=
+base_files=()
+if [[ $target == staging && -z $deploy_path ]] && existing_nginx=$(docker inspect --type container nginx-staging 2>/dev/null); then
+    labels=$(jq -ce '.[0].Config.Labels | select(.["com.docker.compose.service"] == "nginx")' \
+        <<< "$existing_nginx") || fail 'nginx-staging is missing its Compose service label.'
+    detected_project=$(jq -er '.["com.docker.compose.project"] | strings | select(length > 0)' <<< "$labels") \
+        || fail 'Could not detect the staging Compose project.'
+    if [[ $detected_project != ifecaro-staging ]]; then
+        jq -e 'any(.[0].HostConfig.PortBindings["80/tcp"][]?; .HostPort == "18080")' \
+            <<< "$existing_nginx" >/dev/null || fail 'Detected a custom staging project without host port 18080.'
+    fi
+    deploy_path=$(jq -er '.["com.docker.compose.project.working_dir"] | strings | select(startswith("/"))' <<< "$labels") \
+        || fail 'Could not detect the staging deployment directory.'
+    if [[ -z $compose_file ]]; then
+        files=$(jq -r '.["com.docker.compose.project.config_files"] // ""' <<< "$labels")
+        IFS=, read -r -a base_files <<< "$files"
+    fi
+    compose_project=$detected_project
+    printf 'Found staging Compose project %s in %s\n' "$compose_project" "$deploy_path"
+fi
+deploy_path=${deploy_path:-ifecaro-staging}
+if [[ -n $compose_file || ${#base_files[@]} -eq 0 ]]; then
+    base_files=("${compose_file:-docker-compose.$target.yml}")
+fi
 cd -- "$deploy_path" || fail "VPS deployment directory not found: $deploy_path"
-[[ -f $compose_file ]] || fail "VPS Compose file not found: $compose_file"
 [[ $public_url == https://* ]] || fail 'The public URL must use HTTPS.'
 
 exec 9> .ifecaro-deploy.lock
 flock -n 9 || fail "A deployment is already running in $PWD."
 
-compose_project="ifecaro-$target"
-compose_files=(-f "$compose_file")
+compose_files=()
+has_staging_override=false
 staging_override=.ifecaro-staging-nginx.compose.json
+for file in "${base_files[@]}"; do
+    [[ -f $file ]] || fail "VPS Compose file not found: $file"
+    compose_files+=(-f "$file")
+    if [[ $file -ef $staging_override ]]; then
+        has_staging_override=true
+    fi
+done
 if [[ $target == staging && -f $staging_override ]]; then
     compose_project=$(jq -er --arg default "$compose_project" '.name // $default' "$staging_override")
+    if [[ $has_staging_override == false ]]; then
+        compose_files+=(-f "$staging_override")
+    fi
+fi
+if [[ $target == staging ]]; then
     [[ $compose_project =~ ^[a-z0-9][a-z0-9_-]*$ && $compose_project != ifecaro-production ]] \
         || fail "Invalid staging Compose project: $compose_project"
-    compose_files+=(-f "$staging_override")
+    [[ -z $detected_project || $detected_project == "$compose_project" ]] \
+        || fail 'The staging override project differs from the existing staging Nginx project.'
 fi
 compose=(docker compose -p "$compose_project" "${compose_files[@]}")
+if [[ -n $detected_project ]]; then
+    compose+=(--project-directory "$PWD")
+fi
 if [[ -f .env.$target ]]; then
     compose+=(--env-file ".env.$target")
 fi
 
 legacy_staging_project=false
-if [[ $target == staging && $compose_project != ifecaro-staging ]]; then
-    legacy_staging_project=true
+if [[ $target == staging && ( $compose_project != ifecaro-staging || -n $detected_project ) ]]; then
+    if [[ $compose_project != ifecaro-staging ]]; then
+        legacy_staging_project=true
+    fi
     project_label='{{index .Config.Labels "com.docker.compose.project"}}'
     if production_project=$(docker inspect --type container --format "$project_label" nginx 2>/dev/null); then
         [[ $compose_project != "$production_project" ]] || fail 'Staging and production Nginx share a Compose project.'
@@ -194,6 +236,9 @@ if [[ $legacy_staging_project == true ]]; then
     jq -e '.services.nginx | .container_name == "nginx-staging"
         and any(.ports[]?; .target == 80 and (.published | tostring) == "18080")' \
         <<< "$compose_model" >/dev/null || fail 'Saved staging project must define nginx-staging on host port 18080.'
+elif [[ -n $detected_project ]]; then
+    jq -e '.services.nginx.container_name == "nginx-staging"' <<< "$compose_model" >/dev/null \
+        || fail 'Detected staging Compose files must define nginx-staging.'
 fi
 
 if pull_output=$("${compose[@]}" pull pocketbase 2>&1); then

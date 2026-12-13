@@ -344,15 +344,6 @@ GitHub Actions 建好 GHCR 映像後，Termux 透過 SSH 讓 VPS 拉取映像並
 
    首次用 `ssh ifecaro-staging true` 或 `ssh ifecaro-production true` 連線時，先跟 VPS 控制台核對主機金鑰指紋。從 Termux 終端部署時，可以依提示輸入 SSH 密碼或私鑰密碼。若私鑰有密碼，也可先用 `eval "$(ssh-agent -s)"` 和 `ssh-add ~/.ssh/ifecaro_deploy` 解鎖當前工作階段。
 
-3. 預設 VPS 目錄為 SSH 帳號家目錄下的 `ifecaro-staging` 和 `ifecaro`。若實際目錄不同，在 Termux 建立 `~/.config/ifecaro/deploy.sh` 並填入實際路徑。兩個環境使用各自的部署目錄與 Compose 專案。
-
-   ```bash
-   STAGING_DEPLOY_PATH='/srv/ifecaro-staging'
-   DEPLOY_PATH='/srv/ifecaro'
-   ```
-
-   腳本會在對應的 VPS 目錄使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，手機設定檔可用 `STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE` 指定。PocketBase 金鑰及其他 Compose 設定留在 VPS 的 `.env.staging` 或 `.env.production`，如果沒有對應檔案，Compose 會使用原本的 `.env`。
-
 往後每次部署只需在 Termux 執行一條指令。
 
 ```bash
@@ -360,13 +351,15 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging
 bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 ```
 
+既有的 staging 部署會從 VPS 上的 `nginx-staging` 自動取得 Compose 專案、目錄和設定檔。首次部署的預設目錄是 SSH 帳號家目錄下的 `ifecaro-staging` 或 `ifecaro`，並使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，可在 Termux 的 `~/.config/ifecaro/deploy.sh` 設定 `STAGING_DEPLOY_PATH`、`DEPLOY_PATH`、`STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE`。PocketBase 金鑰及其他 Compose 設定由 VPS 上的 `.env.staging`、`.env.production` 或 `.env` 提供。
+
 預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。
 
 公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
 
 腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查對應環境的 PocketBase `/db/api/health`。Staging 也會修正舊映像的前端資源路徑，驗證公開 JavaScript 和入口 WASM 的回應類型。若容器已啟動但公開檢查失敗，指令會回傳錯誤，方便辨識站點路由或服務問題。
 
-如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。接著依指令印出的目錄與 Compose 檔設定 `STAGING_DEPLOY_PATH` 和 `STAGING_DEPLOY_COMPOSE_FILE`。一鍵部署會自動沿用這個專案名及產生的 staging Compose override。
+如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
 
 若已安裝 Termux:Widget，可以在 Termux 建立下列 staging 捷徑，再從 Android 桌面加入 Termux 小工具。要加入 production 時，可另存成 `deploy-production` 並將最後一個參數改為 `production`。
 
