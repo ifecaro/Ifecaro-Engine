@@ -34,7 +34,7 @@ Ifecaro Engine is a sophisticated web application for creating and managing inte
 - ♿ Accessibility-first approach
 - 🔄 Real-time state management
 - 💾 IndexedDB integration for offline support
-- The reading guide opens on your first visit to a story. To replay it, press and hold **Settings** or focus **Settings** and press `?`.
+- The reading guide opens on your first visit to a story. To see it again, choose **Settings → Replay guide** on the story page.
 - 📖 **Advanced Reader Mode with Smart Auto-Expansion**
   - 🎯 Automatic random choice selection
   - 🔄 Continuous story path expansion until completion

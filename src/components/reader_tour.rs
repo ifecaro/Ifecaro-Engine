@@ -1,6 +1,7 @@
 use crate::contexts::settings_context::{use_settings_context, SettingsContext};
 use dioxus::prelude::*;
-use dioxus_i18n::t;
+use dioxus_i18n::{prelude::i18n, t};
+use unic_langid::CharacterDirection;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::prelude::wasm_bindgen;
 
@@ -82,6 +83,8 @@ pub(crate) fn use_story_tour() -> Signal<Option<TourStep>> {
 pub(crate) fn ReaderTour(step: TourStep, mode: String, on_read: EventHandler<()>) -> Element {
     let mut tour = use_context::<Signal<Option<TourStep>>>();
     let mut settings = use_settings_context();
+    let language = i18n().language();
+    let rtl = language.character_direction() == CharacterDirection::RTL;
     let index = STEPS.iter().position(|&s| s == step).unwrap();
     let (target, title, description) = step.content(&mode);
     let next_label = if step == Reading {
@@ -132,6 +135,8 @@ pub(crate) fn ReaderTour(step: TourStep, mode: String, on_read: EventHandler<()>
         style { {include_str!("reader_tour.css")} }
         dialog {
             id: "reader-tour",
+            lang: "{language}",
+            dir: if rtl { "rtl" } else { "ltr" },
             "data-target": target,
             aria_labelledby: "tour-title",
             aria_describedby: "tour-description",
@@ -143,6 +148,8 @@ pub(crate) fn ReaderTour(step: TourStep, mode: String, on_read: EventHandler<()>
                 // Keep story keyboard shortcuts (including Enter and numbers) inert.
                 event.stop_propagation();
                 match event.key() {
+                    Key::ArrowLeft if rtl => next(),
+                    Key::ArrowRight if rtl => previous(),
                     Key::ArrowLeft => previous(),
                     Key::ArrowRight => next(),
                     Key::Escape => exit(false),
@@ -158,14 +165,14 @@ pub(crate) fn ReaderTour(step: TourStep, mode: String, on_read: EventHandler<()>
                             h2 { id: "tour-title", class: "font-medium text-gray-800 dark:text-gray-100 paper:text-[#1f2937]",
                                 "{title}"
                             }
-                            span { class: "tour-count text-xs text-gray-500 dark:text-gray-400",
+                            span { class: "tour-count text-xs text-gray-500 dark:text-gray-400", dir: "ltr",
                                 "{index + 1} / {STEPS.len()}"
                             }
                         }
                         p { id: "tour-description", class: "mt-2 leading-relaxed", "{description}" }
                     }
                     div { class: "tour-actions flex items-center",
-                        button { class: "tour-skip", onclick: move |_| exit(false), {t!("paper_tutorial_skip")} }
+                        button { class: "tour-skip", onclick: move |_| exit(false), {t!("reader_tour_skip")} }
                         if index > 0 {
                             button { class: "tour-back", onclick: move |_| previous(), {t!("reader_tour_back")} }
                         }
@@ -245,14 +252,70 @@ mod tests {
     }
 
     #[test]
-    fn last_step_explains_the_selected_gesture_and_supports_fallback() {
+    fn last_step_explains_the_selected_gesture_in_the_readers_language() {
         for (mode, lang, instruction) in [
             ("horizontal", "zh-TW", "點畫面右半部"),
             ("vertical", "zh-CN", "向上滑动"),
             ("scroll", "en-US", "Scroll down"),
-            ("scroll", "fr-FR", "Scroll down"),
+            ("scroll", "fr-FR", "Faites défiler"),
+            ("horizontal", "ja-JP", "左にスワイプ"),
         ] {
             assert!(render_step(Reading, mode, lang).contains(instruction));
+        }
+    }
+
+    #[test]
+    fn all_locales_provide_the_guide_without_an_english_fallback() {
+        let mut dom = VirtualDom::new(|| {
+            let mut messages = use_init_i18n(crate::i18n::create_i18n_store);
+            let english = messages.translate("reader_tour_settings");
+            for locale in crate::i18n::get_available_languages() {
+                let id = locale.parse::<unic_langid::LanguageIdentifier>().unwrap();
+                // Use only this locale and its own parent language.
+                messages.set_fallback_language(id.clone());
+                messages.set_language(id.clone());
+                for step in STEPS {
+                    let (_, title, description) = step.content("scroll");
+                    assert!(
+                        !title.is_empty() && !description.is_empty(),
+                        "{locale} {step:?}"
+                    );
+                }
+                for mode in ["horizontal", "vertical"] {
+                    let (_, title, description) = Reading.content(mode);
+                    assert!(
+                        !title.is_empty() && !description.is_empty(),
+                        "{locale} {mode}"
+                    );
+                }
+                for key in [
+                    "reader_tour_replay",
+                    "reader_tour_skip",
+                    "reader_tour_next",
+                    "reader_tour_back",
+                    "reader_tour_start",
+                ] {
+                    assert!(!messages.translate(key).is_empty(), "{locale} {key}");
+                }
+                if id.language.as_str() != "en" {
+                    assert_ne!(
+                        messages.translate("reader_tour_settings"),
+                        english,
+                        "{locale}"
+                    );
+                }
+            }
+            rsx! {}
+        });
+        dom.rebuild_in_place();
+    }
+
+    #[test]
+    fn guide_follows_the_locale_direction() {
+        for lang in ["ar-SA", "fa-IR", "he-IL"] {
+            let html = render_step(Settings, "scroll", lang);
+            assert!(html.contains(&format!("lang=\"{lang}\"")));
+            assert!(html.contains("dir=\"rtl\""));
         }
     }
 }

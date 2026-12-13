@@ -9,14 +9,14 @@ use crate::services::indexeddb::clear_choices_and_random_choices;
 #[cfg(target_arch = "wasm32")]
 use crate::services::indexeddb::set_setting_to_indexeddb;
 use crate::utils::theme::{apply_theme_class, ThemeMode};
-use dioxus::html::input_data::MouseButton;
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 use dioxus_toastr::use_toast;
-use gloo_timers::callback::Timeout;
 use wasm_bindgen_futures::spawn_local;
 #[cfg(target_arch = "wasm32")]
 use web_sys::window;
+
+const MENU_ITEM: &str = "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text";
 
 #[derive(Props, Clone, PartialEq)]
 pub struct SettingsProps {
@@ -35,13 +35,7 @@ pub fn Settings(props: SettingsProps) -> Element {
     let language_state = use_context::<Signal<LanguageState>>();
     let current_lang = language_state.read().current_language.clone();
     let settings_context = use_settings_context();
-    // Keep the original menu intact. A short press still opens Settings.
     let can_replay = on_story && settings_context.read().loaded;
-    let mut hold = use_signal(|| None::<Timeout>);
-    let mut replay = move || {
-        is_open.set(false);
-        tour.set(Some(TourStep::Settings));
-    };
     let reader_mode = settings_context
         .read()
         .settings
@@ -131,32 +125,7 @@ pub fn Settings(props: SettingsProps) -> Element {
                 class: NavbarStyle::Dropdown.class(),
                 "data-tour": "settings",
                 aria_expanded: menu_visible,
-                "aria-keyshortcuts": can_replay.then_some("?"),
-                onpointerdown: move |event| {
-                    if can_replay && event.is_primary() && event.trigger_button() == Some(MouseButton::Primary) {
-                        hold.set(Some(Timeout::new(600, replay)));
-                    }
-                },
-                onpointerup: move |_| hold.set(None),
-                onpointercancel: move |_| hold.set(None),
-                onpointerleave: move |_| hold.set(None),
-                oncontextmenu: move |event| {
-                    if hold.peek().is_some() {
-                        event.prevent_default();
-                    }
-                },
-                onkeydown: move |event| {
-                    if can_replay && event.key() == Key::Character("?".into()) {
-                        event.prevent_default();
-                        event.stop_propagation();
-                        replay();
-                    }
-                },
-                onclick: move |_| {
-                    if tour.peek().is_none() {
-                        is_open.toggle();
-                    }
-                },
+                onclick: move |_| is_open.toggle(),
                 "{t!(\"settings\")}"
             }
             if *is_open.read() && step.is_none() {
@@ -167,21 +136,32 @@ pub fn Settings(props: SettingsProps) -> Element {
             }
             div {
                 id: "reader-settings",
+                style: can_replay.then_some("max-height: calc(100dvh - 4.5rem); overflow-y: auto;"),
                 inert: (!menu_visible).then_some(""),
                 class: format!("{position_class} w-full sm:min-w-[16rem] sm:max-w-[60vw] shadow-lg bg-white dark:bg-gray-800 paper:bg-[#fef8e7] paper:text-[#1f2937] ring-1 ring-black ring-opacity-5 paper:ring-[#d4c29a] paper:ring-opacity-60 paper-surface z-[1000] transition duration-200 ease-in-out transform {animation_class} will-change-transform will-change-opacity"),
                 div {
                     class: "py-1",
                     button {
-                        class: "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text",
+                        class: MENU_ITEM,
                         onclick: move |_| {
                             let _ = navigator.push(Route::Login { lang: current_lang.clone() });
                             is_open.set(false);
                         },
                         "{t!(\"login\")}"
                     }
+                    if can_replay {
+                        button {
+                            class: MENU_ITEM,
+                            onclick: move |_| {
+                                is_open.set(false);
+                                tour.set(Some(TourStep::Settings));
+                            },
+                            {t!("reader_tour_replay")}
+                        }
+                    }
                     button {
                         "data-tour": "reader",
-                        class: "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text",
+                        class: MENU_ITEM,
                         onclick: move |_| {
                             let mut settings_context = settings_context.clone();
                             let new_reader_mode = !reader_mode;
