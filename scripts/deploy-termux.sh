@@ -63,7 +63,11 @@ printf 'Deploying %s from %s via %s\n' "$target" "$image" "$ssh_profile"
 ssh_options=(-T -o StrictHostKeyChecking=yes -o ConnectTimeout=15
     -o ServerAliveInterval=20 -o ServerAliveCountMax=3)
 # SSH uses the local terminal for authentication prompts while stdin carries the script.
-if ! ( : </dev/tty ) 2>/dev/null; then
+if [[ $target == staging && -n ${STAGING_SSH_KEY_FILE:-} ]]; then
+    [[ -r $STAGING_SSH_KEY_FILE ]] || fail "SSH key file is not readable: $STAGING_SSH_KEY_FILE"
+    ssh_options+=(-i "$STAGING_SSH_KEY_FILE" -o IdentitiesOnly=yes -o IdentityAgent=none
+        -o ControlPath=none -o PreferredAuthentications=publickey -o BatchMode=yes)
+elif ! ( : </dev/tty ) 2>/dev/null; then
     ssh_options+=(-o BatchMode=yes)
 fi
 exec ssh "${ssh_options[@]}" -- "$ssh_profile" "$remote_command" <<'VPS_DEPLOY'

@@ -361,16 +361,13 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
 
-若已安裝 Termux:Widget，可以在 Termux 建立下列 staging 捷徑，再從 Android 桌面加入 Termux 小工具。要加入 production 時，可另存成 `deploy-production` 並將最後一個參數改為 `production`。
+要從 Android 桌面點一下部署 staging，請從與 Termux 相同的來源安裝 Termux:Widget，再在 Termux 執行一次下列設定。腳本會為捷徑建立一把存放在 Termux 私有目錄的 Ed25519 金鑰，使用你既有的 SSH 登入方式將公鑰加入 VPS。安裝公鑰時依提示輸入 VPS 密碼，後續捷徑使用這把免解鎖的金鑰登入。
 
 ```bash
-mkdir -p ~/.shortcuts
-cat > ~/.shortcuts/deploy-staging <<'EOF'
-#!/data/data/com.termux/files/usr/bin/bash
-exec bash "$HOME/Ifecaro-Engine/scripts/deploy-termux.sh" staging
-EOF
-chmod 700 ~/.shortcuts/deploy-staging
+bash ~/Ifecaro-Engine/scripts/setup-termux-staging.sh
 ```
+
+完成後，在 Android 桌面長按空白處，加入 Termux:Widget 小工具並點選 `ifecaro-staging`。捷徑會開啟 Termux 執行 staging 部署並顯示結果。
 
 ### Configuration
 
