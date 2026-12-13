@@ -321,10 +321,12 @@ fn should_show_node_runtime_demo() -> bool {
 
 #[cfg(target_arch = "wasm32")]
 fn staging_prefix() -> Option<String> {
-    let path = web_sys::window()
-        .and_then(|win| win.location().pathname().ok())
-        .unwrap_or_default();
+    let window = web_sys::window()?;
+    if let Some(prefix) = constants::config::deployment_base_path(&window) {
+        return Some(prefix);
+    }
 
+    let path = window.location().pathname().ok()?;
     if path == "/staging" || path.starts_with("/staging/") {
         Some("staging".to_string())
     } else {

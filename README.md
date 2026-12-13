@@ -315,6 +315,63 @@ docker compose exec app cargo run --bin deploy clean
 
 ## 🚀 Deployment
 
+### 手機 Termux 一鍵部署
+
+GitHub Actions 建好 GHCR 映像後，Termux 透過 SSH 讓 VPS 拉取映像並執行 Docker Compose。這個入口適用於已配置 Ifecaro Compose、Nginx、憑證和 PocketBase 的 VPS。VPS 需要 Bash、Docker Compose v2、`curl`、`jq` 和 `flock`，SSH 帳號需要能執行 Docker。
+
+先在 Termux 完成一次設定。
+
+1. 安裝 Git 和 OpenSSH，取得部署腳本。若手機已有專案 checkout，更新到含有 `scripts/deploy-termux.sh` 的版本即可。
+
+   ```bash
+   pkg install git openssh
+   git clone https://github.com/ifecaro/Ifecaro-Engine.git ~/Ifecaro-Engine
+   ```
+
+2. 將手機 SSH **公鑰**加入 VPS 部署帳號的 `authorized_keys`。可使用現有金鑰，或在 Termux 執行 `ssh-keygen -t ed25519 -f ~/.ssh/ifecaro_deploy` 建立一組。依需要在手機的 `~/.ssh/config` 加入 staging、production 或兩者，並填入實際的主機、帳號和金鑰路徑。
+
+   ```sshconfig
+   Host ifecaro-staging
+       HostName vps.example.com
+       User deploy
+       IdentityFile ~/.ssh/ifecaro_deploy
+
+   Host ifecaro-production
+       HostName vps.example.com
+       User deploy
+       IdentityFile ~/.ssh/ifecaro_deploy
+   ```
+
+   首次用 `ssh ifecaro-staging true` 或 `ssh ifecaro-production true` 連線時，先跟 VPS 控制台核對主機金鑰指紋。從 Termux 終端部署時，可以依提示輸入 SSH 密碼或私鑰密碼。若私鑰有密碼，也可先用 `eval "$(ssh-agent -s)"` 和 `ssh-add ~/.ssh/ifecaro_deploy` 解鎖當前工作階段。
+
+往後每次部署只需在 Termux 執行一條指令。
+
+```bash
+bash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging
+bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
+```
+
+既有部署會從 VPS 上的 `nginx-staging` 或 `ifecaro-production` 專案的 `nginx` 自動取得 Compose 目錄和設定檔。首次部署的預設目錄是 SSH 帳號家目錄下的 `ifecaro-staging` 或 `ifecaro`，並使用 `docker-compose.staging.yml` 或 `docker-compose.production.yml`。如需自訂，可在 Termux 的 `~/.config/ifecaro/deploy.sh` 設定 `STAGING_DEPLOY_PATH`、`DEPLOY_PATH`、`STAGING_DEPLOY_COMPOSE_FILE` 或 `DEPLOY_COMPOSE_FILE`。PocketBase 金鑰及其他 Compose 設定由 VPS 上的 `.env.staging`、`.env.production` 或 `.env` 提供。
+
+預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。公開網址的路徑若含有 `&`、引號、角括號或反斜線，請使用百分比編碼。
+
+公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
+
+腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、JavaScript 和入口 WASM 的回應。Staging 和使用自訂公開網址的 production 會依公開網址設定資源路徑、瀏覽器路由和同網域的 `/db/api`，支援共用網域的 `/staging` 和獨立網域的根目錄。自訂公開網址需要用支援執行期部署設定的版本重新建置映像。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
+
+如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
+
+要從 Android 桌面點一下部署，請從與 Termux 相同的來源安裝 Termux:Widget，再為想使用的環境在 Termux 執行一次下列設定。腳本會為各環境的捷徑建立獨立 Ed25519 金鑰，存放在 Termux 私有目錄，並使用你既有的 SSH 登入方式將公鑰加入 VPS。安裝公鑰時依提示輸入 VPS 密碼，後續捷徑使用各自的免解鎖金鑰登入。
+
+```bash
+bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh staging
+bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh production
+```
+
+兩個環境位於同一台 VPS 且使用相同 SSH 帳號時，也可以用 `SSH_PROFILE=ifecaro-staging bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh production` 沿用現有的 SSH 別名設定 production 捷徑。
+
+完成後，在 Android 桌面長按空白處，加入或重新整理 Termux:Widget 小工具。點 `ifecaro-staging` 或 `ifecaro-production` 就會開啟 Termux 執行對應環境的部署並顯示結果。
+
 ### Configuration
 
 Create a `.env` file with deployment configuration:

@@ -6,7 +6,34 @@ pub struct Language<'a> {
     pub code: &'a str,
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn deployment_base_path(window: &web_sys::Window) -> Option<String> {
+    window
+        .document()?
+        .query_selector("meta[name=ifecaro-base-path]")
+        .ok()??
+        .get_attribute("content")
+        .filter(|path| path.is_empty() || (path.starts_with('/') && !path.starts_with("//")))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn deployed_api_url() -> Option<&'static str> {
+    static URL: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        let window = web_sys::window()?;
+        let path = deployment_base_path(&window)?;
+        let origin = window.location().origin().ok()?;
+        Some(format!("{origin}{}/db/api", path.trim_end_matches('/')))
+    })
+    .as_deref()
+}
+
 pub fn base_api_url() -> &'static str {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(url) = deployed_api_url() {
+        return url;
+    }
+
     let explicit_base = option_env!("VITE_BASE_API_URL").filter(|value| !value.trim().is_empty());
 
     let staging_api_url = configured_staging_api_url();
