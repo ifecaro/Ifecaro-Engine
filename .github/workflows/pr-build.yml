@@ -49,10 +49,10 @@ jobs:
         run: '"$RUNNER_TEMP/dx" build --locked --release --platform web --bin ifecaro'
 
   publish-staging:
-    name: Publish draft PR staging image
+    name: Publish PR staging image
     needs: build
+    # Draft and ready-for-review PRs follow the same staging flow.
     if: >-
-      github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
