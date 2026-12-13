@@ -133,6 +133,12 @@ fn App() -> Element {
 
     #[cfg(target_arch = "wasm32")]
     {
+        use crate::constants::config::{app_env_label, app_version_label, should_show_version_label};
+
+        // WebHistory can temporarily strip the query before the route layout mounts.
+        let show_version = use_hook(should_show_version_label);
+        let app_version = app_version_label();
+        let app_env = app_env_label();
         use_effect(restore_initial_query_and_hash_if_stripped);
 
         let node_runtime = use_signal(GameRuntimeState::default);
@@ -154,6 +160,13 @@ fn App() -> Element {
                             }
                         }
                     }
+                }
+            }
+
+            if show_version {
+                div {
+                    class: "fixed bottom-16 sm:bottom-2 left-2 text-xs text-gray-600 dark:text-gray-300 bg-white/80 dark:bg-gray-900/80 px-2 py-1 rounded shadow pointer-events-none z-[10000]",
+                    "v{app_version} · ENV={app_env}"
                 }
             }
 

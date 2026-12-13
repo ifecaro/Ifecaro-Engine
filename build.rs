@@ -17,6 +17,7 @@ fn main() {
         "IFECARO_APP_VERSION",
         "GHCR_TAG",
     ] {
+        println!("cargo:rerun-if-env-changed={key}");
         if let Ok(value) = std::env::var(key) {
             println!("cargo:rustc-env={key}={value}");
         }
