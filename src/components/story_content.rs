@@ -589,62 +589,60 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
         let show_filter = show_filter_clone.clone();
         let has_countdown = has_countdown.clone();
         use_effect(move || {
-            if !show_filter.try_read().map(|v| *v).unwrap_or(false) {
-                // Overlay dismissed
-                let mut should_show_choices =
-                    has_shown_choices.try_read().map(|v| *v).unwrap_or(false);
-
-                // If there are countdowns and choices haven't been revealed yet, check scrollability
-                if *has_countdown.read() && !should_show_choices {
-                    if let Some((_, document)) = get_window_document() {
-                        if let Some(document_element) = document.document_element() {
-                            let scroll_height = document_element.scroll_height();
-                            let client_height = document_element.client_height();
-                            // When the content cannot scroll (content height within tolerance of the viewport height), force showing the choices
-                            if (scroll_height - client_height) <= NON_SCROLLABLE_TOLERANCE {
-                                should_show_choices = true;
-                            }
-                        }
-                    }
-                }
-
-                if should_show_choices {
-                    // Schedule updates to avoid read->write loop
-                    let show_needed = show_choices.try_read().map(|v| !*v).unwrap_or(true);
-                    if show_needed {
-                        let mut sc = show_choices.clone();
-                        gloo_timers::callback::Timeout::new(0, move || {
-                            if let Ok(mut guard) = sc.try_write() {
-                                *guard = true;
-                            }
-                        })
-                        .forget();
-                    }
-
-                    let hsc_needed = has_shown_choices.try_read().map(|v| !*v).unwrap_or(true);
-                    if hsc_needed {
-                        let mut hsc = has_shown_choices.clone();
-                        gloo_timers::callback::Timeout::new(0, move || {
-                            if let Ok(mut guard) = hsc.try_write() {
-                                *guard = true;
-                            }
-                        })
-                        .forget();
-                    }
-
-                    let paused = is_countdown_paused.try_read().map(|v| *v).unwrap_or(true);
-                    if paused {
-                        let mut icp = is_countdown_paused.clone();
-                        gloo_timers::callback::Timeout::new(0, move || {
-                            if let Ok(mut guard) = icp.try_write() {
-                                *guard = false;
-                            }
-                        })
-                        .forget();
-                    }
-                }
+            let overlay_visible = *show_filter.read();
+            if overlay_visible {
+                return;
             }
-            (|| {})()
+
+            let already_shown = *has_shown_choices.read();
+            let timed = *has_countdown.read();
+            let should_show = get_window_document()
+                .and_then(|(_, document)| document.document_element())
+                .map_or(already_shown, |root| {
+                    should_show_choices_on_overlay_hide(
+                        overlay_visible,
+                        already_shown,
+                        timed,
+                        root.scroll_height(),
+                        root.client_height(),
+                    )
+                });
+            if !should_show {
+                return;
+            }
+
+            // Schedule updates to avoid read->write loop
+            let show_needed = show_choices.try_read().map(|v| !*v).unwrap_or(true);
+            if show_needed {
+                let mut sc = show_choices.clone();
+                gloo_timers::callback::Timeout::new(0, move || {
+                    if let Ok(mut guard) = sc.try_write() {
+                        *guard = true;
+                    }
+                })
+                .forget();
+            }
+
+            if !already_shown {
+                let mut hsc = has_shown_choices.clone();
+                gloo_timers::callback::Timeout::new(0, move || {
+                    if let Ok(mut guard) = hsc.try_write() {
+                        *guard = true;
+                    }
+                })
+                .forget();
+            }
+
+            let paused = is_countdown_paused.try_read().map(|v| *v).unwrap_or(true);
+            if paused {
+                let mut icp = is_countdown_paused.clone();
+                gloo_timers::callback::Timeout::new(0, move || {
+                    if let Ok(mut guard) = icp.try_write() {
+                        *guard = false;
+                    }
+                })
+                .forget();
+            }
         });
     }
 
@@ -687,41 +685,12 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
             .unwrap_or(false) // Default to disabled
     });
 
-    // Re-evaluate the scroll lock when saved settings load or the reader changes modes.
-    {
-        let show_filter = show_filter.clone();
-        use_effect(move || {
-            let lock_scroll = should_lock_page_scroll(
-                *show_filter.read(),
-                settings_ctx.read().page_turn_mode(),
-            );
-            if let Some((_, document)) = get_window_document() {
-                if let Some(body) = document.body() {
-                    if lock_scroll {
-                        let _ = body.set_attribute(
-                            "style",
-                            "overflow: hidden; overscroll-behavior: none;",
-                        );
-                    } else {
-                        let _ = body.remove_attribute("style");
-                    }
-                }
-                if let Some(document_element) = document.document_element() {
-                    if lock_scroll {
-                        let _ = document_element.set_attribute(
-                            "style",
-                            "overflow: hidden; overscroll-behavior: none;",
-                        );
-                    } else {
-                        let _ = document_element.remove_attribute("style");
-                    }
-                }
-            }
-            (|| {})()
-        });
-    }
-
     rsx! {
+        // Keep the lock scoped to the reader. Leaving the story removes this
+        // rule without touching the document's other inline styles.
+        if should_lock_page_scroll(*show_filter.read(), &page_turn_mode) {
+            style { {"html, body { overflow: hidden; overscroll-behavior: none; }"} }
+        }
         if let Some(step) = step {
             ReaderTour {
                 step,
@@ -1100,15 +1069,8 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
 // generous tolerance so countdown choices still appear after the overlay is dismissed.
 const NON_SCROLLABLE_TOLERANCE: i32 = 400;
 
-/// Determine if the choice list should be shown after the overlay has been dismissed.
-///
-/// This is extracted from the in-component impact logic so that it can be unit-tested.
-/// The logic is:
-/// 1. If the overlay is still shown (`show_filter == true`) => do not show.
-/// 2. If the choices have already been shown once (`has_shown_choices == true`) => show.
-/// 3. If a countdown exists and the document is **not** scrollable (`scroll_height <= client_height`) => show.
-/// 4. Otherwise => do not show.
-#[allow(dead_code)]
+/// Dismissing the overlay restores previously revealed choices. New timed
+/// choices are revealed immediately only within the browser spacing tolerance.
 pub fn should_show_choices_on_overlay_hide(
     show_filter: bool,
     has_shown_choices: bool,
@@ -1116,22 +1078,11 @@ pub fn should_show_choices_on_overlay_hide(
     scroll_height: i32,
     client_height: i32,
 ) -> bool {
-    if show_filter {
-        return false;
-    }
-
-    if has_shown_choices {
-        return true;
-    }
-
-    if has_countdown && (scroll_height - client_height) <= NON_SCROLLABLE_TOLERANCE {
-        return true;
-    }
-
-    false
+    !show_filter
+        && (has_shown_choices
+            || (has_countdown && scroll_height - client_height <= NON_SCROLLABLE_TOLERANCE))
 }
 
-// 1st edit: Append new helper function.
 pub fn should_lock_page_scroll(show_filter: bool, page_turn_mode: &str) -> bool {
     show_filter || page_turn_mode != "scroll"
 }
