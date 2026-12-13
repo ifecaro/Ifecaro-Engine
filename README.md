@@ -355,6 +355,8 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 預設使用 `ghcr.io/ifecaro/ifecaro-engine` 上的 `latest-staging` 或 `latest`。也可以在環境後指定已發佈的映像標籤（如 `0.15.1-staging`），再加上完整 Git SHA，讓版本不符時在啟動容器前停止。若使用不同的公開網址，可在手機設定檔設定 `STAGING_PUBLIC_URL` 或 `PRODUCTION_PUBLIC_URL`，例如 `https://staging.example.com`。公開網址的路徑若含有 `&`、引號、角括號或反斜線，請使用百分比編碼。
 
+同一儲存庫的 Draft PR 和主分支共用 `latest-staging`，後續建置可能更新這個標籤。測試特定 PR 時，請從 GitHub Actions 的 **PR build** 摘要複製部署指令。指令會指定 `pr-<PR 編號>-<完整 SHA>-staging` 並核對該 commit。建置完成後仍需手動部署。
+
 公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
 
 腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、JavaScript 和入口 WASM 的回應。Staging 和使用自訂公開網址的 production 會依公開網址設定資源路徑、瀏覽器路由和同網域的 `/db/api`，支援共用網域的 `/staging` 和獨立網域的根目錄。自訂公開網址需要用支援執行期部署設定的版本重新建置映像。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
@@ -933,7 +935,8 @@ cargo test --test dashboard_benchmark_tests    # Dashboard performance tests (11
 
 ### GitHub Actions builds
 
-- [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, or receives new commits. Drafts are included. The job runs `cargo check --locked --all-targets` and a release build of the Dioxus web app using the checked-in Tailwind stylesheet. It has read-only repository access and does not publish images.
+- [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, receives new commits, or changes draft status. The read-only job runs `cargo check --locked --all-targets` and a release build of the Dioxus web app using the checked-in Tailwind stylesheet.
+- After those checks pass on a same-repository draft PR, a separate job builds `Dockerfile.frontend` with the staging environment’s `STAGING_API_URL` and publishes `pr-<number>-<head-sha>-staging` to GHCR. It checks the image labels, API URL and `version.json` by digest before updating `latest-staging`. Only this job has package write access. Forks, Dependabot events and PRs ready for review only run the read-only checks.
 - [CI](.github/workflows/ci.yml) builds and publishes the development, staging and production images to GHCR on pushes to `main` or `master`, including merged pull requests.
 
 Open the pull request’s **Checks** tab or the repository’s **Actions** tab to inspect build logs. Pushing a new commit to the same PR cancels any unfinished PR build.
