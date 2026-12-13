@@ -328,7 +328,8 @@ fn staging_prefix() -> Option<String> {
     if path == "/staging" || path.starts_with("/staging/") {
         Some("staging".to_string())
     } else {
-        None
+        // An explicit empty prefix keeps a staging build at the root of a dedicated host.
+        Some(String::new())
     }
 }
 

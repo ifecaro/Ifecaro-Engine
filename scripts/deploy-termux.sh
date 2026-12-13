@@ -20,25 +20,37 @@ if [[ $# -lt 1 || $# -gt 3 || ( $1 != staging && $1 != production ) ]]; then
 fi
 
 target=$1
+case $target in
+    staging) profile_var=STAGING_SSH_PROFILE; key_var=STAGING_SSH_KEY_FILE ;;
+    production) profile_var=SSH_PROFILE; key_var=PRODUCTION_SSH_KEY_FILE ;;
+esac
+
+# The launcher or command environment can select SSH settings explicitly.
+unset termux_profile_override termux_key_override
+if [[ -v $profile_var ]]; then
+    termux_profile_override=${!profile_var}
+fi
+if [[ -v $key_var ]]; then
+    termux_key_override=${!key_var}
+fi
 config=${IFECARO_DEPLOY_CONFIG:-$HOME/.config/ifecaro/deploy.sh}
 if [[ -f $config ]]; then
     source "$config"
 elif [[ -n ${IFECARO_DEPLOY_CONFIG:-} ]]; then
     fail "Configuration file not found: $config"
 fi
+ssh_profile=${termux_profile_override-${!profile_var-}}
+ssh_profile=${ssh_profile:-ifecaro-$target}
+ssh_key=${termux_key_override-${!key_var-}}
 
 case $target in
     staging)
-        ssh_profile=${STAGING_SSH_PROFILE:-ifecaro-staging}
-        ssh_key=${STAGING_SSH_KEY_FILE:-}
         deploy_path=${STAGING_DEPLOY_PATH:-}
         compose_file=${STAGING_DEPLOY_COMPOSE_FILE:-}
         public_url=${STAGING_PUBLIC_URL:-https://ifecaro.com/staging}
         default_tag=latest-staging
         ;;
     production)
-        ssh_profile=${SSH_PROFILE:-ifecaro-production}
-        ssh_key=${PRODUCTION_SSH_KEY_FILE:-}
         deploy_path=${DEPLOY_PATH:-}
         compose_file=${DEPLOY_COMPOSE_FILE:-}
         public_url=${PRODUCTION_PUBLIC_URL:-https://ifecaro.com}
@@ -101,6 +113,7 @@ if [[ $target == staging ]]; then
 fi
 detected_project=
 base_files=()
+recorded_env_files=()
 if [[ -z $deploy_path ]] && existing_nginx=$(docker inspect --type container "$nginx_container" 2>/dev/null); then
     labels=$(jq -ce '.[0].Config.Labels | select(.["com.docker.compose.service"] == "nginx")' \
         <<< "$existing_nginx") || fail "$nginx_container is missing its Compose service label."
@@ -119,6 +132,8 @@ if [[ -z $deploy_path ]] && existing_nginx=$(docker inspect --type container "$n
         files=$(jq -r '.["com.docker.compose.project.config_files"] // ""' <<< "$labels")
         IFS=, read -r -a base_files <<< "$files"
     fi
+    env_files=$(jq -r '.["com.docker.compose.project.environment_file"] // ""' <<< "$labels")
+    IFS=, read -r -a recorded_env_files <<< "$env_files"
     compose_project=$detected_project
     printf 'Found %s Compose project %s in %s\n' "$target" "$compose_project" "$deploy_path"
 fi
@@ -127,7 +142,11 @@ if [[ -n $compose_file || ${#base_files[@]} -eq 0 ]]; then
     base_files=("${compose_file:-docker-compose.$target.yml}")
 fi
 cd -- "$deploy_path" || fail "VPS deployment directory not found: $deploy_path"
-[[ $public_url == https://* ]] || fail 'The public URL must use HTTPS.'
+[[ $public_url =~ ^https://[^/?#[:space:]]+(/[^?#[:space:]]*)?$ ]] \
+    || fail 'The public URL must be an HTTPS origin or path without a query or fragment.'
+public_host_and_path=${public_url#https://}
+public_origin=https://${public_host_and_path%%/*}
+public_path=${public_url#"$public_origin"}
 
 exec 9> .ifecaro-deploy.lock
 flock -n 9 || fail "A deployment is already running in $PWD."
@@ -158,7 +177,12 @@ compose=(docker compose -p "$compose_project" "${compose_files[@]}")
 if [[ -n $detected_project ]]; then
     compose+=(--project-directory "$PWD")
 fi
-if [[ -f .env.$target ]]; then
+if [[ ${#recorded_env_files[@]} -gt 0 ]]; then
+    for env_file in "${recorded_env_files[@]}"; do
+        [[ -f $env_file ]] || fail "VPS Compose environment file not found: $env_file"
+        compose+=(--env-file "$env_file")
+    done
+elif [[ -f .env.$target ]]; then
     compose+=(--env-file ".env.$target")
 fi
 
@@ -277,24 +301,37 @@ if ! "${compose[@]}" up -d --pull never --no-build; then
     fail 'Compose failed to start the services.'
 fi
 
-# Correct root-relative paths in older staging builds.
+# Serve assets at the configured mount point regardless of the staging build prefix.
 if [[ $target == staging ]]; then
-    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s <<'STAGING_INDEX'
+    "${compose[@]}" run -T -i --rm --no-deps --pull never --entrypoint sh frontend -s -- "$public_path" "$public_url" <<'STAGING_INDEX'
 set -eu
 cd /shared
-sed -i -E \
-    -e 's|https://ifecaro.com/db/api|https://ifecaro.com/staging/db/api|g' \
-    -e 's|"/db/api"|"/staging/db/api"|g' -e "s|'/db/api'|'/staging/db/api'|g" \
-    -e "s#([\"'=])/(\./)?(assets/|tailwind\.css|manifest\.json)#\1/staging/\3#g" index.html
 
-root_asset="(['\"])/(\./)?assets/"
+escape_replacement() {
+    printf '%s' "$1" | sed 's/[\\&#]/\\&/g'
+}
+
+prefix=$(escape_replacement "$1")
+api_base=$(escape_replacement "$2/db/api")
+built_prefix='((\./)?staging/)?(\./)?'
+sed -i -E \
+    -e "s#https://ifecaro\.com/(staging/)?db/api#${api_base}#g" \
+    -e "s#([\"'])/(staging/)?db/api([\"'])#\1${prefix}/db/api\3#g" \
+    -e "s#([\"'=])/${built_prefix}(assets/|tailwind\.css|manifest\.json)#\1${prefix}/\5#g" index.html
+
+root_asset="(['\"])/${built_prefix}assets/"
 for loader in assets/ifecaro-*.js; do
     [ -f "$loader" ] || continue
     grep -Eq "$root_asset" "$loader" || continue
 
-    # Give corrected bundles a new URL so an already cached loader cannot be reused.
     patched_loader=$(mktemp assets/.staging-loader.XXXXXX)
-    sed -E "s#$root_asset#\1/staging/assets/#g" "$loader" > "$patched_loader"
+    sed -E "s#$root_asset#\1${prefix}/assets/#g" "$loader" > "$patched_loader"
+    if cmp -s "$loader" "$patched_loader"; then
+        rm -f "$patched_loader"
+        continue
+    fi
+
+    # Give corrected bundles a new URL so an already cached loader cannot be reused.
     fingerprint=$(sha256sum "$patched_loader" | cut -c1-12)
     published_loader="${loader%.js}-staging-$fingerprint.js"
     chmod 644 "$patched_loader"
@@ -327,35 +364,38 @@ fetch_public() {
     fi
 }
 
-staging_asset_url() {
-    local reference=$1 directory=$2 url origin=${public_url#https://}
+frontend_asset_url() {
+    local reference=$1 directory=$2 url path
     case $reference in
         https://*) url=$reference ;;
-        /*) url="https://${origin%%/*}$reference" ;;
+        //*) url="https:$reference" ;;
+        /*) url="$public_origin$reference" ;;
         *) url="$directory/$reference" ;;
     esac
-    if [[ $url != "$public_url/"* ]]; then
-        printf 'Staging asset points outside the staging URL: %s\n' "$url" >&2
+    path=${url%%[?#]*}
+    if [[ $url != "$public_url/"* || $path == *'/../'* || $path == */.. || ${path,,} == *'%2e'* || $path == *\\* ]]; then
+        printf '%s asset points outside the %s URL: %s\n' "${target^}" "$target" "$url" >&2
         return 1
     fi
     printf '%s\n' "$url"
 }
 
-verify_staging_assets() {
-    local loader_ref loader_url wasm_ref wasm_url
+verify_frontend_assets() {
+    local loader_ref loader_url loader_path wasm_ref wasm_url
     fetch_public "$public_url/" "$checks/index.html" '^text/html' || return 1
     loader_ref=$(jq -Rers '
         [scan("<script\\b[^>]*[[:space:]]src[[:space:]]*=[[:space:]]*[\"\\x27]([^\"\\x27]+)[\"\\x27]") | .[0]
             | select(test("(^|/)ifecaro[^/]*\\.js(\\?|$)"))][0] // empty
-    ' "$checks/index.html") || { printf 'Staging HTML is missing the frontend loader.\n' >&2; return 1; }
-    loader_url=$(staging_asset_url "$loader_ref" "$public_url") || return 1
+    ' "$checks/index.html") || { printf '%s HTML is missing the frontend loader.\n' "${target^}" >&2; return 1; }
+    loader_url=$(frontend_asset_url "$loader_ref" "$public_url") || return 1
     fetch_public "$loader_url" "$checks/frontend.js" '^(application|text)/javascript([;[:space:]]|$)' || return 1
 
     wasm_ref=$(jq -Rrs '
-        [scan("module_or_path[[:space:]]*:[[:space:]]*[\"\\x27]([^\"\\x27]+\\.wasm)[\"\\x27]") | .[0]][0] // ""
+        [scan("module_or_path[[:space:]]*:[[:space:]]*[\"\\x27]([^\"\\x27]+\\.wasm(?:\\?[^\"\\x27]*)?)[\"\\x27]") | .[0]][0] // ""
     ' "$checks/frontend.js") || return 1
     if [[ -n $wasm_ref ]]; then
-        wasm_url=$(staging_asset_url "$wasm_ref" "${loader_url%/*}") || return 1
+        loader_path=${loader_url%%[?#]*}
+        wasm_url=$(frontend_asset_url "$wasm_ref" "${loader_path%/*}") || return 1
         fetch_public "$wasm_url" "$checks/frontend.wasm" '^application/wasm([;[:space:]]|$)' || return 1
     fi
 }
@@ -370,9 +410,7 @@ verify_public() {
     fi
     fetch_public "$public_url/db/api/health" "$checks/health.json" || return 1
     jq -e '.code == 200' "$checks/health.json" >/dev/null || return 1
-    if [[ $target == staging ]]; then
-        verify_staging_assets || return 1
-    fi
+    verify_frontend_assets
 }
 
 for attempt in 1 2 3 4 5; do
@@ -384,6 +422,6 @@ for attempt in 1 2 3 4 5; do
         sleep 2
     fi
 done
-fail 'Compose started the services, but public version, PocketBase, or staging frontend verification failed.'
+fail 'Compose started the services, but public version, PocketBase, or frontend verification failed.'
 } </dev/null
 VPS_DEPLOY

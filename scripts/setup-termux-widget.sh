@@ -18,18 +18,22 @@ for dependency in ssh ssh-keygen ssh-copy-id; do
     command -v "$dependency" >/dev/null || fail 'Install OpenSSH in Termux with pkg install openssh.'
 done
 
+case $target in
+    staging) profile_var=STAGING_SSH_PROFILE; key_var=STAGING_SSH_KEY_FILE ;;
+    production) profile_var=SSH_PROFILE; key_var=PRODUCTION_SSH_KEY_FILE ;;
+esac
+unset termux_profile_override
+if [[ -v $profile_var ]]; then
+    termux_profile_override=${!profile_var}
+fi
 config=${IFECARO_DEPLOY_CONFIG:-$HOME/.config/ifecaro/deploy.sh}
 if [[ -f $config ]]; then
     source "$config"
 elif [[ -n ${IFECARO_DEPLOY_CONFIG:-} ]]; then
     fail "Configuration file not found: $config"
 fi
-
-case $target in
-    staging) profile_var=STAGING_SSH_PROFILE; key_var=STAGING_SSH_KEY_FILE ;;
-    production) profile_var=SSH_PROFILE; key_var=PRODUCTION_SSH_KEY_FILE ;;
-esac
-profile=${!profile_var:-ifecaro-$target}
+profile=${termux_profile_override-${!profile_var-}}
+profile=${profile:-ifecaro-$target}
 script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 bash_path=$(type -P bash)
 key=$HOME/.ssh/ifecaro-$target-ed25519

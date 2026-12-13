@@ -357,7 +357,7 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
 
-腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查對應環境的 PocketBase `/db/api/health`。Staging 也會修正舊映像的前端資源路徑，驗證公開 JavaScript 和入口 WASM 的回應類型。若容器已啟動但公開檢查失敗，指令會回傳錯誤，方便辨識站點路由或服務問題。
+腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、JavaScript 和入口 WASM 的回應。Staging 會依 `STAGING_PUBLIC_URL` 調整資源路徑，支援共用網域的 `/staging` 和獨立網域的根目錄。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
 
 如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
 
