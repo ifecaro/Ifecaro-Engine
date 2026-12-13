@@ -10,7 +10,7 @@ wasm_bindgen_test::wasm_bindgen_test_configure!(run_in_browser);
 mod reader_mode_tests {
     use super::*;
     use ifecaro::pages::story::{merge_paragraphs_for_lang, ComplexChoice, Paragraph, Text};
-    use rand::seq::SliceRandom;
+    use rand::seq::IndexedRandom;
 
     fn create_test_paragraph_with_choices(
         id: &str,
@@ -229,7 +229,7 @@ mod reader_mode_tests {
             ];
 
             // 每次都隨機選擇一個分支
-            let mut rng = rand::thread_rng();
+            let mut rng = rand::rng();
             let mut current_path = vec![start.clone()];
             let mut current_paragraph = &start;
 

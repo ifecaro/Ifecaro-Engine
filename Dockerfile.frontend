@@ -23,10 +23,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 RUN rustup target add wasm32-unknown-unknown
-RUN cargo install dioxus-cli --version 0.7.9 --locked
+RUN cargo install dioxus-cli --version 0.7.10 --locked
 
-RUN curl -L https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-linux-x64 \
+RUN curl -fsSL --retry 3 https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-linux-x64 \
     -o /usr/local/bin/tailwindcss \
+    && echo 'e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc  /usr/local/bin/tailwindcss' | sha256sum --check \
     && chmod +x /usr/local/bin/tailwindcss
 
 WORKDIR /app

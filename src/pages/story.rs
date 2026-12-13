@@ -950,7 +950,7 @@ pub fn Story(props: StoryProps) -> Element {
                                 // Randomly select one target from multi-target choice, but avoid staying on the
                                 // same paragraph (i.e. target id == current paragraph id). If after filtering there
                                 // are no valid candidates, fall back to the original list.
-                                let mut rng = rand::thread_rng();
+                                let mut rng = rand::rng();
                                 let mut candidates: Vec<String> =
                                     c.to.iter()
                                         .filter(|id| *id != &paragraph.id)
@@ -1093,7 +1093,7 @@ pub fn Story(props: StoryProps) -> Element {
 
                                                 let (choice_index, choice) = available_choices
                                                     .into_iter()
-                                                    .choose(&mut rand::thread_rng())
+                                                    .choose(&mut rand::rng())
                                                     .unwrap();
 
                                                 if choice.to.len() > 1 {
@@ -1154,7 +1154,7 @@ pub fn Story(props: StoryProps) -> Element {
                                                         // 沒有紀錄才隨機
                                                         let chosen = original_choices
                                                             .iter()
-                                                            .choose(&mut rand::thread_rng())
+                                                            .choose(&mut rand::rng())
                                                             .cloned()
                                                             .unwrap_or_default();
                                                         // 寫入 random_choices
@@ -1169,7 +1169,7 @@ pub fn Story(props: StoryProps) -> Element {
                                                 } else {
                                                     let chosen = original_choices
                                                         .iter()
-                                                        .choose(&mut rand::thread_rng())
+                                                        .choose(&mut rand::rng())
                                                         .cloned()
                                                         .unwrap_or_default();
                                                     let js_array = js_sys::Array::new();

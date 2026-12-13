@@ -2,7 +2,7 @@ use crate::models::impacts::{CharacterAttributes, CharacterStateSnapshot};
 use crate::services::indexeddb::{
     get_latest_character_state_from_indexeddb, set_latest_character_state_to_indexeddb,
 };
-use rand::Rng;
+use rand::RngExt;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
@@ -209,12 +209,12 @@ pub fn resolve_multi_attr_check(
     let required_successes = config.base_required + extra_required.max(0.0) as u32;
 
     // Step 4: roll support dice pool
-    let mut rng = rand::thread_rng();
+    let mut rng = rand::rng();
     let mut total_successes: u32 = 0;
 
     for spec in support_specs {
         for _ in 0..spec.count {
-            let roll = rng.gen_range(1..=spec.die_sides);
+            let roll = rng.random_range(1..=spec.die_sides);
             if let Some(log) = roll_logs.get_mut(spec.log_index) {
                 log.rolled.push(roll);
             }
