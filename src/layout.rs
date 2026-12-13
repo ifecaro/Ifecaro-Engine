@@ -1,5 +1,5 @@
 use crate::{
-    components::{navbar::Navbar, story_content::Choice},
+    components::{navbar::Navbar, reader_tour::TourStep, story_content::Choice},
     contexts::{
         language_context::LanguageState,
         settings_context::use_settings_context,
@@ -66,6 +66,7 @@ pub fn Layout() -> Element {
     let route = use_route::<Route>();
     let navigator = use_navigator();
     let mut state = use_context::<Signal<LanguageState>>();
+    use_context_provider(|| Signal::new(None::<TourStep>));
     let mut keyboard_state = use_context_provider(|| Signal::new(KeyboardState::default()));
     let mut story_context = use_story_context();
     let settings_context = use_settings_context();

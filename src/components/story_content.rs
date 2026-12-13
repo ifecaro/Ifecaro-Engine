@@ -1,4 +1,5 @@
 #![allow(unused_mut)]
+use crate::components::reader_tour::{use_story_tour, ReaderTour};
 use crate::contexts::language_context::LanguageState;
 use crate::contexts::settings_context::use_settings_context;
 use crate::contexts::story_context::use_story_context;
@@ -7,8 +8,6 @@ use crate::pages::story::paragraph_has_translation;
 use crate::services::indexeddb::{
     get_disabled_choices_from_indexeddb, set_disabled_choice_to_indexeddb,
 };
-#[cfg(target_arch = "wasm32")]
-use crate::services::indexeddb::set_setting_to_indexeddb;
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 use serde::{Deserialize, Serialize};
@@ -182,7 +181,8 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
     let mut keyboard_state = use_context::<Signal<KeyboardState>>();
     let story_ctx = use_story_context();
     let settings_ctx = use_settings_context();
-    let mut show_paper_tutorial = use_signal(|| false);
+    let tour = use_story_tour();
+    let step = *tour.read();
     let mut pointer_start = use_signal(|| None::<(f64, f64)>);
     let mut countdowns = props.countdowns.clone();
     let mut max_times = props.max_times.clone();
@@ -199,48 +199,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
     let paragraphs_vec = story_ctx.read().paragraphs.read().clone();
     let paragraphs_vec_keydown = paragraphs_vec.clone();
     let current_language_keydown = current_language.clone();
-    let theme_mode = settings_ctx
-        .read()
-        .settings
-        .get("theme_mode")
-        .cloned()
-        .unwrap_or_else(|| "auto".to_string());
-    let page_turn_mode = settings_ctx
-        .read()
-        .settings
-        .get("page_turn_mode")
-        .cloned()
-        .unwrap_or_else(|| {
-            if theme_mode == "paper" {
-                "horizontal".to_string()
-            } else {
-                "scroll".to_string()
-            }
-        });
-    let tutorial_message = match page_turn_mode.as_str() {
-        "horizontal" => t!("paper_tutorial_body_left_right"),
-        "vertical" => t!("paper_tutorial_body_up_down"),
-        _ => t!("paper_tutorial_body_scroll"),
-    };
-
-    {
-        let mut show_paper_tutorial = show_paper_tutorial.clone();
-        let settings_ctx = settings_ctx.clone();
-        use_effect(move || {
-            let tutorial_seen = settings_ctx
-                .read()
-                .settings
-                .get("paper_mode_tutorial_seen")
-                .map(|v| v == "true")
-                .unwrap_or(false);
-            if !tutorial_seen {
-                show_paper_tutorial.set(true);
-            } else {
-                show_paper_tutorial.set(false);
-            }
-            ()
-        });
-    }
+    let page_turn_mode = settings_ctx.read().page_turn_mode().to_owned();
     {
         let mut story_ctx = story_ctx.clone();
         let mut disabled_by_countdown = disabled_by_countdown.clone();
@@ -716,7 +675,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
     };
 
     // Move is_countdown_paused reading outside the render loop to avoid scope issues
-    let countdown_paused = *is_countdown_paused.read();
+    let countdown_paused = step.is_some() || *is_countdown_paused.read();
 
     // Check time_left setting
     let time_left_enabled = use_memo(move || {
@@ -728,15 +687,17 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
             .unwrap_or(false) // Default to disabled
     });
 
-    // Scroll lock impact: disable page scrolling when overlay is visible or page turn mode is locked
+    // Re-evaluate the scroll lock when saved settings load or the reader changes modes.
     {
         let show_filter = show_filter.clone();
-        let page_turn_mode = page_turn_mode.clone();
         use_effect(move || {
-            let lock_scroll = *show_filter.read();
+            let lock_scroll = should_lock_page_scroll(
+                *show_filter.read(),
+                settings_ctx.read().page_turn_mode(),
+            );
             if let Some((_, document)) = get_window_document() {
                 if let Some(body) = document.body() {
-                    if should_lock_page_scroll(lock_scroll, page_turn_mode.as_str()) {
+                    if lock_scroll {
                         let _ = body.set_attribute(
                             "style",
                             "overflow: hidden; overscroll-behavior: none;",
@@ -746,7 +707,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                     }
                 }
                 if let Some(document_element) = document.document_element() {
-                    if should_lock_page_scroll(lock_scroll, page_turn_mode.as_str()) {
+                    if lock_scroll {
                         let _ = document_element.set_attribute(
                             "style",
                             "overflow: hidden; overscroll-behavior: none;",
@@ -761,6 +722,13 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
     }
 
     rsx! {
+        if let Some(step) = step {
+            ReaderTour {
+                step,
+                mode: page_turn_mode.clone(),
+                on_read: move |_| show_filter.set(false),
+            }
+        }
         div {
             class: "relative story-content-container",
             style: if *is_mobile.read() {
@@ -961,7 +929,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
             div {
                 class: {
                     format!("fixed inset-0 backdrop-blur-sm z-10 flex items-center justify-center transition duration-500 cursor-pointer will-change-transform will-change-opacity page-turn-block {}",
-                        if !*show_filter.read() || *is_mobile.read() { "opacity-0 pointer-events-none transform translate-y-2" } else { "opacity-100 transform translate-y-0" }
+                        if step.is_some() || !*show_filter.read() || *is_mobile.read() { "opacity-0 pointer-events-none transform translate-y-2" } else { "opacity-100 transform translate-y-0" }
                     )
                 },
                 onclick: move |_| {
@@ -996,74 +964,12 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                     }
                 }
             }
-            if *show_paper_tutorial.read() {
-                div {
-                    class: "fixed inset-0 z-[2000] flex items-center justify-center bg-black/60 px-6 page-turn-block",
-                    div {
-                        class: "w-full max-w-md rounded-2xl bg-white dark:bg-gray-800 paper:bg-[#fef8e7] paper:text-[#1f2937] shadow-xl p-6 space-y-4 text-center",
-                        h2 { class: "text-xl font-semibold text-gray-900 dark:text-white paper:text-[#1f2937]", "{t!(\"paper_tutorial_title\")}" }
-                        p { class: "text-sm text-gray-600 dark:text-gray-300 paper:text-[#374151] leading-relaxed", "{tutorial_message}" }
-                        div {
-                            class: "flex items-center justify-center gap-3",
-                            button {
-                                class: "px-4 py-2 rounded-md border border-gray-300 dark:border-gray-600 paper:border-[#e4d5b2] text-gray-700 dark:text-gray-200 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] transition",
-                                onclick: {
-                                    let mut settings_ctx = settings_ctx.clone();
-                                    let mut show_paper_tutorial = show_paper_tutorial.clone();
-                                    move |_| {
-                                        settings_ctx
-                                            .write()
-                                            .settings
-                                            .insert(
-                                            "paper_mode_tutorial_seen".to_string(),
-                                            "true".to_string(),
-                                        );
-                                    #[cfg(target_arch = "wasm32")]
-                                        {
-                                            set_setting_to_indexeddb(
-                                                "paper_mode_tutorial_seen",
-                                                "true",
-                                            );
-                                        }
-                                        show_paper_tutorial.set(false);
-                                    }
-                                },
-                                "{t!(\"paper_tutorial_skip\")}"
-                            }
-                            button {
-                                class: "px-4 py-2 rounded-md bg-green-600 text-white hover:bg-green-700 transition",
-                                onclick: {
-                                    let mut settings_ctx = settings_ctx.clone();
-                                    let mut show_paper_tutorial = show_paper_tutorial.clone();
-                                    move |_| {
-                                        settings_ctx
-                                            .write()
-                                            .settings
-                                            .insert(
-                                            "paper_mode_tutorial_seen".to_string(),
-                                            "true".to_string(),
-                                        );
-                                    #[cfg(target_arch = "wasm32")]
-                                        {
-                                            set_setting_to_indexeddb(
-                                                "paper_mode_tutorial_seen",
-                                                "true",
-                                            );
-                                        }
-                                        show_paper_tutorial.set(false);
-                                    }
-                                },
-                                "{t!(\"paper_tutorial_got_it\")}"
-                            }
-                        }
-                    }
-                }
-            }
             if !is_settings_chapter && !props.chapter_title.is_empty() {
                 div {
                     class: "w-full flex items-center justify-center min-h-[calc(100dvh_-_56px)]",
-                div {
-                    class: "relative text-3xl md:text-4xl text-gray-900 dark:text-white paper:text-[#1f2937] text-center w-full select-none flex items-center justify-center pen-texture-text",
+                    div {
+                        "data-tour": "reading",
+                        class: "relative text-3xl md:text-4xl text-gray-900 dark:text-white paper:text-[#1f2937] text-center w-full select-none flex items-center justify-center pen-texture-text",
                         style: "letter-spacing: 0.1em;",
                         {props.chapter_title.clone()},
                     }
@@ -1072,6 +978,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
             article {
                 class: "prose-sm dark:prose-invert lg:prose-base mx-auto max-w-3xl p-8 text-gray-900 dark:text-white paper:text-[#1f2937] paper:prose paper:prose-base paper:bg-transparent bg-white dark:bg-transparent",
                 div {
+                    "data-tour": "reading",
                     class: "whitespace-pre-wrap space-y-8 story-text-filter",
                     {props.paragraph.read().split('\n')
                         .filter(|p| !p.trim().is_empty())

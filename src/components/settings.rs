@@ -1,3 +1,4 @@
+use crate::components::reader_tour::TourStep;
 use crate::contexts::language_context::LanguageState;
 use crate::contexts::settings_context::use_settings_context;
 use crate::enums::route::Route;
@@ -10,7 +11,7 @@ use crate::services::indexeddb::set_setting_to_indexeddb;
 use crate::utils::theme::{apply_theme_class, ThemeMode};
 use dioxus::prelude::*;
 use dioxus_i18n::t;
-use dioxus_toastr::{use_toast};
+use dioxus_toastr::use_toast;
 use wasm_bindgen_futures::spawn_local;
 #[cfg(target_arch = "wasm32")]
 use web_sys::window;
@@ -23,6 +24,10 @@ pub struct SettingsProps {
 #[component]
 pub fn Settings(props: SettingsProps) -> Element {
     let mut is_open = use_signal(|| false);
+    let on_story = matches!(use_route::<Route>(), Route::Story { .. });
+    let mut tour = use_context::<Signal<Option<TourStep>>>();
+    let step = *tour.read();
+    let menu_visible = step.map_or(*is_open.read(), TourStep::opens_settings);
     let navigator = use_navigator();
     let toast = use_toast();
     let language_state = use_context::<Signal<LanguageState>>();
@@ -40,20 +45,9 @@ pub fn Settings(props: SettingsProps) -> Element {
         .get("theme_mode")
         .cloned()
         .unwrap_or_else(|| "auto".to_string());
-    let page_turn_mode = settings_context
-        .read()
-        .settings
-        .get("page_turn_mode")
-        .cloned()
-        .unwrap_or_else(|| {
-            if theme_mode == "paper" {
-                "horizontal".to_string()
-            } else {
-                "scroll".to_string()
-            }
-        });
+    let page_turn_mode = settings_context.read().page_turn_mode().to_owned();
 
-    let animation_class = if *is_open.read() {
+    let animation_class = if menu_visible {
         "translate-y-0 opacity-100"
     } else {
         if *props.is_desktop.read() {
@@ -126,32 +120,48 @@ pub fn Settings(props: SettingsProps) -> Element {
             class: "relative flex-1 sm:flex-none",
             button {
                 class: NavbarStyle::Dropdown.class(),
+                "data-tour": "settings",
+                aria_expanded: menu_visible,
                 onclick: move |_| is_open.toggle(),
                 "{t!(\"settings\")}"
             }
-            if *is_open.read() {
+            if *is_open.read() && step.is_none() {
                 div {
                     class: "fixed inset-0 w-screen h-screen z-[999] bg-black/50",
                     onclick: move |_| is_open.set(false),
                 }
             }
-                div {
-                    class: format!("{position_class} w-full sm:min-w-[16rem] sm:max-w-[60vw] shadow-lg bg-white dark:bg-gray-800 paper:bg-[#fef8e7] paper:text-[#1f2937] ring-1 ring-black ring-opacity-5 paper:ring-[#d4c29a] paper:ring-opacity-60 paper-surface z-[1000] transition duration-200 ease-in-out transform {animation_class} will-change-transform will-change-opacity"),
+            div {
+                id: "reader-settings",
+                style: "max-height: calc(100dvh - 4.5rem); overflow-y: auto;",
+                inert: (!menu_visible).then_some(""),
+                class: format!("{position_class} w-full sm:min-w-[16rem] sm:max-w-[60vw] shadow-lg bg-white dark:bg-gray-800 paper:bg-[#fef8e7] paper:text-[#1f2937] ring-1 ring-black ring-opacity-5 paper:ring-[#d4c29a] paper:ring-opacity-60 paper-surface z-[1000] transition duration-200 ease-in-out transform {animation_class} will-change-transform will-change-opacity"),
                 div {
                     class: "py-1",
+                    button {
+                        class: "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text",
+                        onclick: move |_| {
+                            let _ = navigator.push(Route::Login { lang: current_lang.clone() });
+                            is_open.set(false);
+                        },
+                        "{t!(\"login\")}"
+                    }
+                    if on_story && settings_context.read().loaded {
                         button {
                             class: "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text",
                             onclick: move |_| {
-                                let _ = navigator.push(Route::Login { lang: current_lang.clone() });
                                 is_open.set(false);
+                                tour.set(Some(TourStep::Settings));
                             },
-                            "{t!(\"login\")}" 
+                            {t!("reader_tour_title")}
                         }
-                        button {
-                            class: "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text",
-                            onclick: move |_| {
-                                let mut settings_context = settings_context.clone();
-                                let new_reader_mode = !reader_mode;
+                    }
+                    button {
+                        "data-tour": "reader",
+                        class: "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text",
+                        onclick: move |_| {
+                            let mut settings_context = settings_context.clone();
+                            let new_reader_mode = !reader_mode;
                             settings_context.write().settings.insert("reader_mode".to_string(), new_reader_mode.to_string());
                             #[cfg(target_arch = "wasm32")]
                             {
@@ -167,6 +177,7 @@ pub fn Settings(props: SettingsProps) -> Element {
                     }
                     div { class: "border-t border-gray-200 dark:border-gray-700 my-1" }
                     div {
+                        "data-tour": "theme",
                         class: "px-4 py-2",
                         div { class: "text-sm font-medium text-gray-800 dark:text-gray-100 mb-2 pen-texture-text", "{t!(\"theme_mode\")}" }
                         div {
@@ -234,6 +245,7 @@ pub fn Settings(props: SettingsProps) -> Element {
                     }
                     div { class: "border-t border-gray-200 dark:border-gray-700 my-1" }
                     div {
+                        "data-tour": "page-turn",
                         class: "px-4 py-2",
                         div { class: "text-sm font-medium text-gray-800 dark:text-gray-100 mb-2 pen-texture-text", "{t!(\"page_turn_mode\")}" }
                         div {

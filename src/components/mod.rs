@@ -6,6 +6,7 @@ pub mod language_selector;
 pub mod navbar;
 pub mod paragraph_form;
 pub mod paragraph_list;
+pub(crate) mod reader_tour;
 pub mod settings;
 pub mod story_content;
 pub mod title;
