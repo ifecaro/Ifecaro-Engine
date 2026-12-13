@@ -936,7 +936,7 @@ cargo test --test dashboard_benchmark_tests    # Dashboard performance tests (11
 
 ### GitHub Actions builds
 
-- [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, receives new commits, or changes draft status. The read-only job runs `cargo check --locked --all-targets` and a release build of the Dioxus web app using the checked-in Tailwind stylesheet.
+- [PR build](.github/workflows/pr-build.yml) runs when a pull request targeting `main` or `master` opens, reopens, receives new commits, or changes draft status. The read-only job runs `cargo check --locked --all-targets` and `cargo test --locked --no-fail-fast -- --test-threads=1` before building the Dioxus web app in release mode with the checked-in Tailwind stylesheet.
 - After those checks pass on a same-repository draft PR, a separate job builds `Dockerfile.frontend` with the staging environment’s `STAGING_API_URL` and publishes `pr-<number>-<head-sha>-staging` to GHCR. It checks the image labels, API URL and `version.json` by digest before updating `latest-staging`. Only this job has package write access. Forks, Dependabot events and PRs ready for review only run the read-only checks.
 - [CI](.github/workflows/ci.yml) builds and publishes the development, staging and production images to GHCR on pushes to `main` or `master`, including merged pull requests.
 

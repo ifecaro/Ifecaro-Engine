@@ -32,6 +32,10 @@ jobs:
       - name: Cargo check
         run: cargo check --locked --all-targets
 
+      # Run timing-sensitive dashboard tests without competing test threads.
+      - name: Run the Rust test suite
+        run: cargo test --locked --no-fail-fast -- --test-threads=1
+
       # Match the publishing workflow's CLI version without compiling it on every PR.
       - name: Install Dioxus CLI
         working-directory: ${{ runner.temp }}
