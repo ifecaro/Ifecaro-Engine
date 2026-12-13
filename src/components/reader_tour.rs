@@ -151,54 +151,28 @@ pub(crate) fn ReaderTour(step: TourStep, mode: String, on_read: EventHandler<()>
                 event.prevent_default();
             },
             div { class: "tour-spotlight", aria_hidden: "true" }
-            div { class: "tour-card",
-                div { class: "tour-body",
-                    div { class: "tour-header",
-                        span { class: "tour-count", "{index + 1} / {STEPS.len()}" }
-                        div { class: "tour-progress", aria_hidden: "true",
-                            for n in 0..STEPS.len() {
-                                span { "data-filled": n <= index }
-                            }
-                        }
-                        button { class: "tour-skip", onclick: move |_| exit(false), {t!("paper_tutorial_skip")} }
-                    }
+            div { class: "tour-card rounded-md shadow-lg bg-white dark:bg-gray-800 paper:bg-[#fef8e7] paper-surface",
+                div { class: "tour-body text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151]",
                     div { aria_live: "polite", aria_atomic: "true",
-                        h2 { id: "tour-title",
-                            svg {
-                                width: "23", height: "23", view_box: "0 0 24 24", fill: "none",
-                                stroke: "currentColor", stroke_width: "1.8", stroke_linecap: "round",
-                                stroke_linejoin: "round", "aria-hidden": "true",
-                                path { d: match step {
-                                    Settings => "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14",
-                                    Reader => "M12 21v-7L4 6m0 6V6h6m2 8 8-8m-6 0h6v6",
-                                    Theme => "M12 2a10 10 0 1 0 0 20 10 10 0 1 0 0-20",
-                                    PageTurn => "M4 6h16M4 12h16M4 18h16M8 4v4m8 2v4m-8 2v4",
-                                    Reading if mode == "horizontal" => "M3 12h18m-5-5 5 5-5 5M8 7l-5 5 5 5",
-                                    Reading if mode == "vertical" => "M12 3v18m-5-5 5 5 5-5M7 8l5-5 5 5",
-                                    Reading => "M6 4v5l6 5 6-5V4m-12 11 6 5 6-5",
-                                } }
-                                if step == Theme {
-                                    path { d: "M12 2a10 10 0 0 0 0 20Z", fill: "currentColor" }
-                                }
+                        div { class: "flex items-center justify-between gap-2",
+                            h2 { id: "tour-title", class: "font-medium text-gray-800 dark:text-gray-100 paper:text-[#1f2937]",
+                                "{title}"
                             }
-                            "{title}"
+                            span { class: "tour-count text-xs text-gray-500 dark:text-gray-400",
+                                "{index + 1} / {STEPS.len()}"
+                            }
                         }
-                        p { id: "tour-description", "{description}" }
+                        p { id: "tour-description", class: "mt-2 leading-relaxed", "{description}" }
                     }
-                    div { class: "tour-actions",
+                    div { class: "tour-actions flex items-center",
+                        button { class: "tour-skip", onclick: move |_| exit(false), {t!("paper_tutorial_skip")} }
                         if index > 0 {
                             button { class: "tour-back", onclick: move |_| previous(), {t!("reader_tour_back")} }
                         }
                         button {
-                            class: "tour-next",
+                            class: "tour-next rounded-md border border-gray-300 dark:border-gray-600 paper:border-[#e4d5b2] text-gray-900 dark:text-white paper:text-[#1f2937] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf]",
                             onclick: move |_| next(),
                             "{next_label}"
-                            svg {
-                                width: "18", height: "18", view_box: "0 0 24 24", fill: "none",
-                                stroke: "currentColor", stroke_width: "2", stroke_linecap: "round",
-                                stroke_linejoin: "round", "aria-hidden": "true",
-                                path { d: if step == Reading { "M4 12l5 5L20 6" } else { "M4 12h16m-7-7 7 7-7 7" } }
-                            }
                         }
                     }
                 }

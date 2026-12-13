@@ -8,8 +8,8 @@ export function mountReaderTour() {
     const panel = document.getElementById("reader-settings");
     const navbar = document.getElementById("app-navbar");
     const margin = 12;
-    const gap = 18;
-    const pad = 5;
+    const gap = 14;
+    const pad = 4;
     const clamp = (value, min, max) => Math.max(min, Math.min(value, max));
 
     function position() {
@@ -23,6 +23,7 @@ export function mountReaderTour() {
         const top = target === "reading" && nav?.top === 0 ? nav.bottom : 0;
         const bottom = target === "reading" && nav?.top > 0 ? nav.top : height;
         const anchors = document.querySelectorAll(`[data-tour="${target}"]`);
+        card.style.removeProperty("--space");
         let box;
         for (const anchor of anchors) {
             if (panel?.contains(anchor)) {
@@ -35,6 +36,20 @@ export function mountReaderTour() {
             const rect = anchor.getBoundingClientRect();
             if (rect.width && rect.height && rect.bottom > top && rect.top < bottom) {
                 box = rect;
+                // Follow the menu's existing layout, even on a short screen.
+                if ((target === "theme" || target === "page-turn") &&
+                    rect.left < cardWidth + gap + margin + pad &&
+                    Math.max(rect.top, height - rect.bottom) < card.offsetHeight + gap + margin + pad) {
+                    box = anchor.firstElementChild.getBoundingClientRect();
+                }
+                // The chapter heading spans the whole page. Measure only its
+                // text, without introducing a wrapper into the story layout.
+                if (target === "reading" && !anchor.firstElementChild) {
+                    const range = document.createRange();
+                    range.selectNodeContents(anchor);
+                    const text = range.getBoundingClientRect();
+                    if (text.width && text.height) box = text;
+                }
                 break;
             }
         }
@@ -42,7 +57,6 @@ export function mountReaderTour() {
         // If a target is missing (e.g. the chapter is still loading), the
         // instructions and all navigation remain available.
         spotlight.hidden = !box;
-        card.style.removeProperty("--space");
         if (!box) {
             card.dataset.side = "center";
             card.style.left = `${(width - cardWidth) / 2}px`;
@@ -50,8 +64,9 @@ export function mountReaderTour() {
             return;
         }
 
-        const left = Math.max(3, box.left - pad);
-        const right = Math.min(width - 3, box.right + pad);
+        const padX = target === "reading" || target === "settings" ? 10 : pad;
+        const left = Math.max(3, box.left - padX);
+        const right = Math.min(width - 3, box.right + padX);
         const y = Math.max(top + 3, box.top - pad);
         let end = Math.min(bottom - 3, box.bottom + pad);
         // Long passages can fill the whole viewport. Light up a few lines.
@@ -67,7 +82,7 @@ export function mountReaderTour() {
         let x = clamp(centerX - cardWidth / 2, margin, width - cardWidth - margin);
         let cardY;
         let side;
-        if (target !== "settings" && left >= cardWidth + gap + margin) {
+        if (target !== "settings" && target !== "reading" && left >= cardWidth + gap + margin) {
             side = "left";
             x = left - cardWidth - gap;
             cardY = clamp(centerY - card.offsetHeight / 2, margin, height - card.offsetHeight - margin);
@@ -97,6 +112,7 @@ export function mountReaderTour() {
     const changes = new MutationObserver(showStep);
     changes.observe(dialog, { attributes: true, attributeFilter: ["data-target"] });
     const resize = new ResizeObserver(position);
+    panel?.addEventListener("transitionend", position);
     resize.observe(dialog);
     resize.observe(card);
     for (const element of document.querySelectorAll("#app-navbar, #reader-settings, [data-tour], .story-content-container")) {
@@ -107,6 +123,7 @@ export function mountReaderTour() {
     return () => {
         resize.disconnect();
         changes.disconnect();
+        panel?.removeEventListener("transitionend", position);
         dialog.close();
         if (panel) panel.scrollTop = 0;
         const focus = dialog.dataset.target === "reading" ? ".story-content-container" : '[data-tour="settings"]';
