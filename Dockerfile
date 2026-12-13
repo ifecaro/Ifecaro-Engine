@@ -18,9 +18,10 @@ RUN pacman -Scc --noconfirm
 
 
 # Download Tailwind CSS Standalone CLI
-RUN curl -LO https://github.com/tailwindlabs/tailwindcss/releases/latest/download/tailwindcss-linux-x64 && \
-    chmod +x tailwindcss-linux-x64 && \
-    mv tailwindcss-linux-x64 /usr/local/bin/tailwindcss
+RUN curl -fsSL --retry 3 https://github.com/tailwindlabs/tailwindcss/releases/download/v4.3.5/tailwindcss-linux-x64 \
+    -o /usr/local/bin/tailwindcss \
+    && echo 'e47695cee3f0d90623a91f3939b08bdee610eb5ad99340adff9d4145b284d6cc  /usr/local/bin/tailwindcss' | sha256sum --check \
+    && chmod +x /usr/local/bin/tailwindcss
 
 # Add environment variables (persistent for all RUN and CMD steps)
 ENV RUSTC_WRAPPER="sccache"
@@ -37,7 +38,7 @@ RUN ln -s /usr/bin/chromium /usr/bin/chromium-browser || true
 RUN rustup default nightly && \
     rustup target add wasm32-unknown-unknown && \
     cargo install wasm-pack --locked && \
-    cargo install dioxus-cli --locked
+    cargo install dioxus-cli --version 0.7.10 --locked
 
 # Set working directory (will be overridden in docker-compose)
 WORKDIR /app
@@ -49,6 +50,6 @@ COPY src ./src
 COPY public ./public
 
 # Pre-fetch dependencies to layer cache
-RUN cargo fetch && cargo update
+RUN cargo fetch --locked
 
 CMD ["bash"]
