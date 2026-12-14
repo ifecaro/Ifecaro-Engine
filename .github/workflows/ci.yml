@@ -26,7 +26,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           cache-all-crates: true
-          cache-workspaces: ". -> target"
+          workspaces: ". -> target"
 
       - name: Cargo check
         run: cargo check --all-targets
@@ -56,8 +56,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          buildkit-image: public.ecr.aws/docker/library/buildkit:buildx-stable-1
 
       - name: Build and push ifecaro-development image
         uses: docker/build-push-action@v6
@@ -105,7 +103,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           cache-all-crates: true
-          cache-workspaces: ". -> target"
+          workspaces: ". -> target"
 
       - name: Cargo check
         run: cargo check --all-targets
@@ -149,8 +147,6 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          buildkit-image: public.ecr.aws/docker/library/buildkit:buildx-stable-1
 
       - name: Build and push ifecaro-engine image
         id: build_frontend_image
@@ -170,46 +166,16 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
             org.opencontainers.image.environment=${{ matrix.app_env }}
-          tags: |
-            ${{ env.FRONTEND_IMAGE }}:${{ matrix.latest_tag }}
-            ${{ env.FRONTEND_IMAGE }}:${{ steps.version.outputs.version }}-${{ matrix.version_tag_suffix }}
+          tags: ${{ env.FRONTEND_IMAGE }}:${{ github.sha }}-${{ matrix.version_tag_suffix }}
 
-      - name: Verify the public mount in the frontend image
+      - name: Verify the digest before publishing version and latest tags
+        env:
+          DIGEST: ${{ steps.build_frontend_image.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+          LATEST: ${{ matrix.latest_tag }}
         run: |
-          image_digest="${{ steps.build_frontend_image.outputs.digest }}"
-          if [ -z "${image_digest}" ]; then
-            echo "docker/build-push-action digest output is empty; cannot verify exact built artifact." >&2
-            exit 1
-          fi
-
-          image_ref="${FRONTEND_IMAGE}@${image_digest}"
-          temp_dir="$(mktemp -d)"
-          container_id=""
-          cleanup() {
-            if [ -n "${container_id}" ]; then
-              docker rm -f "${container_id}" >/dev/null 2>&1 || true
-            fi
-            rm -rf "${temp_dir}"
-          }
-          trap cleanup EXIT
-
-          docker pull "${image_ref}"
-          container_id="$(docker create "${image_ref}")"
-          docker cp "${container_id}:/dist" "${temp_dir}/dist"
-
-          prefix=""
-          if [ "${{ matrix.app_env }}" = staging ]; then prefix=/staging; fi
-          grep -Fq -- "<meta name=\"ifecaro-base-path\" content=\"$prefix\">" "${temp_dir}/dist/index.html"
-
-      - name: Verify /dist/version.json exists in built frontend image
-        run: |
-          image_digest="${{ steps.build_frontend_image.outputs.digest }}"
-          if [ -z "${image_digest}" ]; then
-            echo "docker/build-push-action digest output is empty; cannot verify image version metadata." >&2
-            exit 1
-          fi
-
-          image_ref="${FRONTEND_IMAGE}@${image_digest}"
-          docker pull "${image_ref}"
-          docker run --rm --entrypoint cat "${image_ref}" /dist/version.json >/dev/null
-          echo "Verified /dist/version.json exists in ${image_ref}."
+          ref="$FRONTEND_IMAGE@${DIGEST:?Missing image digest}"
+          bash scripts/verify-frontend-image.sh "$ref" "$VITE_APP_ENV" "$GITHUB_SHA" "$VERSION"
+          docker buildx imagetools create --prefer-index=false \
+            --tag "$FRONTEND_IMAGE:$VERSION-$VITE_APP_ENV" --tag "$FRONTEND_IMAGE:$LATEST" "$ref"
+          printf 'Verified %s image %s for %s.\n' "$VITE_APP_ENV" "$ref" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"

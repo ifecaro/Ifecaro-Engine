@@ -2,7 +2,7 @@
 
 2026-12-13 UTC · [ifecaro/Ifecaro-Engine · main @ acfa676](https://github.com/ifecaro/Ifecaro-Engine/commit/acfa6768689fa3b943706556fa813bf8514fd521) · [查核報告與 PR 摘要](docs/ROADMAP_AUDIT.md)
 
-> **先處理 IFC-101。** Staging 顯示正確版本，實際瀏覽器請求卻走到正式站的 `/db/api/`。隔離確認前，建議暫停使用 Staging Dashboard 編輯或發布內容。沒有測試線上寫入，也沒有證據顯示正式資料已被修改。
+> **Phase 1 進度（2026-12-14 UTC）**　[#243](https://github.com/ifecaro/Ifecaro-Engine/pull/243) 已合併。[隔離部署與回復演練](docs/PHASE1_DEPLOYMENT.md)通過。尚未確認 VPS 生效版本與資料隔離，建議維持暫停 Staging Dashboard 編輯及發布。
 
 ## 1. 如何使用
 
@@ -48,9 +48,9 @@
 | ID | 優先級 | 任務 | 狀態 | 查核結果與下一步 |
 |---|---|---|---|---|
 | IFC-101 | P0 | Staging 可用性與 Nginx 路由 | [待驗收](docs/ROADMAP_AUDIT.md#staging) | 前端與部署工具已統一掛載路徑。[隔離測試](tests/frontend_mount.py) 覆蓋讀寫。線上路由和後端資料隔離仍待維運確認。 |
-| IFC-102 | P0 | GitHub Actions、GHCR、部署與回復機制 | [待驗收](docs/ROADMAP_AUDIT.md#delivery) | PR、push 與 GHCR 映像摘要已核對。部署入口有差異，仍缺整套回復演練。 |
-| IFC-103 | P0 | Production Nginx / PocketBase 暴露面與資料保護 | [受阻](docs/ROADMAP_AUDIT.md#security) | Compose 未限綁定 IP，文件有落差。缺實機規則、版本、資料隔離與還原證據。 |
-| IFC-104 | P0 | Contabo PHP 通知與實際安裝情況 | [受阻](docs/ROADMAP_AUDIT.md#php) | 缺 Contabo 通知原文、主機套件與容器清冊。 |
+| IFC-102 | P0 | GitHub Actions、GHCR、部署與回復機制 | [待驗收](docs/ROADMAP_AUDIT.md#delivery) | 兩個入口已共用部署檢查。[前端切換與回復](docs/PHASE1_DEPLOYMENT.md)通過隔離演練，待核實部署帳號和環境權限。 |
+| IFC-103 | P0 | Production Nginx / PocketBase 暴露面與資料保護 | [受阻](docs/ROADMAP_AUDIT.md#security) | 正式站範本預設限制 8090，已測代理、資料目錄檢查和同版測試副本還原。仍缺實機規則、版本、資料及權限驗證。 |
+| IFC-104 | P0 | Contabo PHP 通知與實際安裝情況 | [受阻](docs/ROADMAP_AUDIT.md#php) | 隔離映像未見 PHP CLI 或套件。仍缺 Contabo 通知原文、實機套件與容器清冊。 |
 | IFC-105 | P1 | 版本號顯示、建置版本及部署一致性 | [已驗收](docs/ROADMAP_AUDIT.md#version) | 已比對建置、公開版本與條件式標籤。常駐顯示另議。 |
 
 ### IFC-101 — Staging
@@ -73,8 +73,8 @@
 - [ ] 確認正式與測試環境如何識別版本、分隔 secrets 與部署目標。
 - [ ] 核對部署端的 SSH profile、執行使用者和 identity，釐清過去回報的 `/root/.ssh/id_rsa` 缺失。不得新增或輸出私鑰。
 - [x] 發佈產物可追溯至 commit。已確認舊 GitHub 預發行流程由 GHCR 發佈取代。
-- [ ] 確認部署健康檢查、失敗處理及安全回復策略。不對含有新資料庫 migration 的版本承諾無條件回滾。
-- [ ] 在 Staging 或安全測試環境驗證部署與回復。Production 實際部署須另行授權。
+- [x] 確認部署健康檢查、失敗處理及[安全回復策略](docs/PHASE1_DEPLOYMENT.md)。不對含有新資料庫 migration 的版本承諾無條件回滾。
+- [x] 在安全測試環境驗證兩站部署、Staging 前端失敗與手動回復。Production 實際部署須另行授權。
 - [x] 記錄目前手動部署的利弊。
 - [ ] 決定是否需要自動化。未核定前不增加遠端部署權限。
 
