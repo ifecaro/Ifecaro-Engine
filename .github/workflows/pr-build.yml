@@ -29,6 +29,11 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
+      - name: Check deployment targets and recovery guards
+        run: |
+          cargo test --manifest-path tools/deploy-remote/Cargo.toml -- --test-threads=1
+          bash tests/deployment.sh
+
       - name: Cargo check
         run: cargo check --locked --all-targets
 
@@ -111,17 +116,7 @@ jobs:
         env:
           DIGEST: ${{ steps.image.outputs.digest }}
         run: |
-          image_ref="$FRONTEND_IMAGE@${DIGEST:?Missing image digest}"
-          docker pull "$image_ref"
-          docker image inspect "$image_ref" | jq -e --arg sha "$PR_SHA" '
-            .[0].Config.Labels | .["org.opencontainers.image.environment"] == "staging"
-              and .["org.opencontainers.image.revision"] == $sha'
-          container_id=$(docker create "$image_ref")
-          trap 'docker rm -f "$container_id" >/dev/null' EXIT
-          docker cp "$container_id:/dist" "$RUNNER_TEMP/dist"
-          jq -e --arg sha "$PR_SHA" '.git_sha == $sha and .runtime_deployment_config == true' "$RUNNER_TEMP/dist/version.json"
-          grep -Fq -- '<meta name="ifecaro-base-path" content="/staging">' "$RUNNER_TEMP/dist/index.html"
-          echo "Verified $image_ref"
+          bash scripts/verify-frontend-image.sh "$FRONTEND_IMAGE@${DIGEST:?Missing image digest}" staging "$PR_SHA" "$BUILD_VERSION"
 
       - name: Update latest-staging and show the pinned deployment command
         env:
@@ -129,6 +124,8 @@ jobs:
         run: |
           docker buildx imagetools create --prefer-index=false --tag "$FRONTEND_IMAGE:latest-staging" "$FRONTEND_IMAGE@$DIGEST"
           {
-            printf 'Published `%s:%s` and `latest-staging` at `%s`.\n\n' "$FRONTEND_IMAGE" "$PR_TAG" "$DIGEST"
-            printf '```bash\nbash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging %s %s\n```\n' "$PR_TAG" "$PR_SHA"
+            printf 'Published %s:%s and latest-staging at %s.\n\n' "$FRONTEND_IMAGE" "$PR_TAG" "$DIGEST"
+            printf '    bash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging %s %s\n' "$PR_TAG" "$PR_SHA"
+            printf '\nWith updated scripts and an existing staging stack, deploy only the frontend with\n\n'
+            printf '    bash ~/Ifecaro-Engine/scripts/deploy-termux.sh staging %s %s --frontend-only\n' "$DIGEST" "$PR_SHA"
           } >> "$GITHUB_STEP_SUMMARY"

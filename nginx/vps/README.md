@@ -38,10 +38,12 @@ production bundle uses two runtime-specific upstream names:
   name to the Docker host gateway) and in host-level nginx deployments.
 
 For a host-level VPS nginx service, make both upstream names resolvable on the
-host before validating/reloading nginx. The default compose ports publish
-production PocketBase on `127.0.0.1:8090` and the staging services on
-`127.0.0.1:18080` / `127.0.0.1:18090`, so map both names to loopback unless
-your VPS has separate DNS/hosts entries for them:
+host before validating/reloading nginx. The production template defaults to
+`127.0.0.1:8090` unless overridden. Staging publishes 18080, 18443 and 18090
+without a host IP so the containerized ingress can use the Docker host gateway.
+Verify Docker and firewall rules for both address families. For host-level nginx
+only, use these loopback entries if the services are reachable there and no
+other DNS or hosts entries apply.
 
 ```bash
 grep -Eq '(^|[[:space:]])host\.docker\.internal([[:space:]]|$)' /etc/hosts || \

@@ -318,11 +318,11 @@ docker compose exec app cargo run --bin deploy clean
 
 ### 手機 Termux 一鍵部署
 
-GitHub Actions 建好 GHCR 映像後，Termux 透過 SSH 讓 VPS 拉取映像並執行 Docker Compose。這個入口適用於已配置 Ifecaro Compose、Nginx、憑證和 PocketBase 的 VPS。VPS 需要 Bash、Docker Compose v2、`curl`、`jq` 和 `flock`，SSH 帳號需要能執行 Docker。
+GitHub Actions 建好 GHCR 映像後，Termux 透過 SSH 讓 VPS 拉取映像並執行 Docker Compose。這個入口適用於已配置 Ifecaro Compose、Nginx、憑證和 PocketBase 的 VPS。VPS 需要 Bash、Docker Compose v2、`curl`、`jq`、`flock` 和 `realpath -m`，SSH 帳號需要能執行 Docker。
 
 先在 Termux 完成一次設定。
 
-1. 安裝 Git 和 OpenSSH，取得部署腳本。若手機已有專案 checkout，更新到含有 `scripts/deploy-termux.sh` 的版本即可。
+1. 安裝 Git 和 OpenSSH，取得部署腳本。若手機已有專案 checkout，請一起更新 `scripts/deploy-termux.sh`、`scripts/deploy-vps.sh` 和 `scripts/configure-frontend.sh`。
 
    ```bash
    pkg install git openssh
@@ -358,11 +358,11 @@ bash ~/Ifecaro-Engine/scripts/deploy-termux.sh production
 
 同一儲存庫中以 `main` 或 `master` 為目標的 PR，無論是 Draft 或 Ready for review，每次推送新 commit 或切換草稿狀態，都會在檢查通過後自動發布 staging 映像到 GHCR。Fork PR 和 Dependabot 觸發的建置只執行唯讀檢查。
 
-這些 PR 和主分支共用 `latest-staging`，後續建置可能更新這個標籤。測試特定 PR 時，請從 GitHub Actions 的 **PR build** 摘要複製部署指令。指令會指定 `pr-<PR 編號>-<完整 SHA>-staging` 並核對該 commit。建置完成後仍需手動部署。
+這些 PR 和主分支共用 `latest-staging`，後續建置可能更新這個標籤。測試特定 PR 時，請從 GitHub Actions 的 **PR build** 摘要複製部署指令。指令會指定 `pr-<PR 編號>-<完整 SHA>-staging` 並核對該 commit。建置完成後仍需手動部署。若只要更新或回復前端，請使用摘要中帶有 `sha256:…`、完整 Git SHA 和 `--frontend-only` 的指令。先依[部署與回復手冊](docs/PHASE1_DEPLOYMENT.md)核對資料目錄及相容性。
 
 公開的 Ifecaro 或 PocketBase GHCR 映像若遇到授權拒絕，腳本會在同一個 Docker daemon 上以暫存設定匿名重試。
 
-腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、JavaScript 和入口 WASM 的回應。Staging 和使用自訂公開網址的 production 會依公開網址設定資源路徑、瀏覽器路由和同網域的 `/db/api`，支援共用網域的 `/staging` 和獨立網域的根目錄。自訂公開網址需要用支援執行期部署設定的版本重新建置映像。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
+腳本會列出容器狀態，比對映像、Nginx 和公開 `version.json` 的 commit，並檢查 PocketBase `/db/api/health`、CSS、JavaScript 和入口 WASM 的回應。Staging 和使用自訂公開網址的 production 會依公開網址設定資源路徑、瀏覽器路由和同網域的 `/db/api`，支援共用網域的 `/staging` 和獨立網域的根目錄。自訂公開網址需要用支援執行期部署設定的版本重新建置映像。若容器已啟動但公開檢查失敗，指令會回傳錯誤。
 
 如果既有 VPS 的 staging Nginx 掛載了正式站的設定，出現 `/staging/version.json` 轉址到 `/version.json`，可以從 Termux 執行一次 `bash ~/Ifecaro-Engine/scripts/repair-staging-nginx.sh`。腳本會讀取 `nginx-staging` 的實際 Compose 專案名，確認埠與掛載，用既有憑證測試 staging 專用設定，再只重建 staging Nginx。後續部署會自動沿用同一個專案和產生的 staging Compose override。
 
@@ -377,39 +377,27 @@ bash ~/Ifecaro-Engine/scripts/setup-termux-widget.sh production
 
 完成後，在 Android 桌面長按空白處，加入或重新整理 Termux:Widget 小工具。點 `ifecaro-staging` 或 `ifecaro-production` 就會開啟 Termux 執行對應環境的部署並顯示結果。
 
-### Configuration
+### Configuration for the remote Rust launcher
 
-Create a `.env` file with deployment configuration:
+Keep the local SSH settings in separate files. The launcher requires the full lowercase commit SHA from the release, or `GITHUB_SHA` in the calling environment. Set `FRONTEND_IMAGE` to the matching `ghcr.io/ifecaro/ifecaro-engine@sha256:…` for a pinned deployment.
 
 ```env
-# Server connection settings
-DEPLOY_USER=your-username        # Your SSH username on the server
-DEPLOY_HOST=your-server-ip       # Server IP address or domain name
-DEPLOY_PATH=/home/your-username/ifecaro  # Deployment directory on server
-SSH_KEY_PATH=/home/your-local-username/.ssh  # SSH key directory (optional when SSH_KEY_FILE is set)
-SSH_KEY_NAME=id_ed25519                    # SSH key filename in SSH_KEY_PATH (default: id_rsa)
-# SSH_KEY_FILE=/home/your-local-username/.ssh/id_ed25519  # Full key path (overrides path + name)
-
-# Example:
-# DEPLOY_USER=developer
-# DEPLOY_HOST=192.168.1.100
-# DEPLOY_PATH=/home/developer/ifecaro
-# SSH_KEY_PATH=/home/user/.ssh
-# SSH_KEY_NAME=id_ed25519
-# SSH_KEY_FILE=/home/user/.ssh/id_ed25519
-# DEPLOY_COMPOSE_FILE=docker-compose.deploy.yml
-# STAGING_API_URL=https://ifecaro.com/staging/db/api
-# PRODUCTION_API_URL=https://ifecaro.com/db/api
+# Local .env.production
+SSH_PROFILE=ifecaro-production
+DEPLOY_PATH=/home/deploy/ifecaro
+# DEPLOY_COMPOSE_FILE=docker-compose.production.yml
+# PRODUCTION_SSH_KEY_FILE=/path/to/local/private/key
 ```
 
-Note: Make sure to:
-1. Replace `your-username` with your actual server username
-2. Replace `your-server-ip` with your server's IP address
-3. Replace `your-local-username` with your local machine username
-4. If needed, set `SSH_KEY_NAME` (for example `id_ed25519`) or `SSH_KEY_FILE` (full path)
-5. Ensure the deployment path exists on the server
-6. Verify SSH key permissions (600 for private key, 644 for public key)
-7. Place `docker-compose.deploy.yml` in `DEPLOY_PATH` (or set `DEPLOY_COMPOSE_FILE` to match)
+```env
+# Local .env.staging
+STAGING_SSH_PROFILE=ifecaro-staging
+STAGING_DEPLOY_PATH=/home/deploy/ifecaro-staging
+# STAGING_DEPLOY_COMPOSE_FILE=docker-compose.staging.yml
+# STAGING_SSH_KEY_FILE=/path/to/local/private/key
+```
+
+Supply `DEPLOY_EXPECTED_GIT_SHA` for each deployment. Keep PocketBase keys only on the server and outside version control. Verify the host fingerprint and the account selected by each SSH profile before deploying.
 
 ### Staging mode (fast one-click) 必填變數
 
@@ -499,62 +487,21 @@ docker logs <staging-container> --tail=100
 
 ### Remote Compose File (GHCR Deploy)
 
-The standalone remote deploy program (`tools/deploy-remote`) runs `docker compose -f <file> pull` and `up -d` on the server.
-`cargo run --bin deploy remote staging` and `cargo run --bin deploy remote production` now act as wrappers that forward execution to this standalone program, reducing dependency loading and startup overhead for remote-only deployment.
+Termux and `tools/deploy-remote` send the same [deployment script](scripts/deploy-vps.sh) over SSH. Update the server templates separately after comparing the current mounts, data, versions and port overrides. Both environments need their own working directory, key, `data`, `public` and `hooks`. Use `PB_DATA_DIR` for an existing data path. Never point a new empty directory at an existing site.
 
-> ✅ **Production is GHCR `/dist` flow only**  
-> Production remote deploy must use `docker-compose.production.yml` (or `DEPLOY_COMPOSE_FILE` pointing to an equivalent file) with frontend command:  
-> `rm -rf /shared/* && cp -r /dist/. /shared`  
-> and **must not** mount `./frontend:/frontend:ro`.
+| Environment | Template | Default project | Nginx configuration |
+|---|---|---|---|
+| Production | [docker-compose.production.yml](docker-compose.production.yml) | `ifecaro-production` | `./nginx/conf.d` |
+| Staging | [docker-compose.staging.yml](docker-compose.staging.yml) | `ifecaro-staging` | `./nginx/conf.d/staging/default.conf` |
 
-> ✅ **Staging also uses GHCR `/dist` flow**  
-> `docker-compose.staging.yml` now follows the same GHCR image + `/dist` copy pattern as production (with staging tag/defaults).
-Create a deployment-specific compose file at `DEPLOY_PATH`, for example:
+`docker-compose.deploy.yml` is a legacy staging template with its original volume key. The frontend copies `/dist` to the named volume mounted at `/shared`. Nginx reads it at `/usr/share/nginx/html`. Both templates mount `./nginx/mime.types`.
 
-```yaml
-services:
-  pocketbase:
-    image: ghcr.io/muchobien/pocketbase:latest
-    environment:
-      ENCRYPTION: ${PB_ENCRYPTION_KEY}
-    ports:
-      - "8090:8090"
-    volumes:
-      - ./data:/pb_data
-      - ./public:/pb_public
-      - ./hooks:/pb_hooks
-
-  nginx:
-    image: ${FRONTEND_IMAGE:-ghcr.io/muchobien/ifecaro-engine:${GHCR_TAG:-latest}}
-    ports:
-      - "80:80"
-      - "443:443"
-    volumes:
-      - ./certs:/etc/nginx/certs:ro
-      - ./nginx/mime.types:/etc/nginx/mime.types:ro
-      - ${NGINX_CONF_PATH:-./nginx/conf.d}:/etc/nginx/conf.d:ro
-```
-
-Set `PB_ENCRYPTION_KEY` in the server-side env file (`.env.staging` or `.env.production`), and optionally set `NGINX_CONF_PATH` / `FRONTEND_IMAGE` to control the nginx config mount and the prebuilt frontend image tag. For staging, `NGINX_CONF_PATH` must point to the server-block file (default `./nginx/conf.d/staging/default.conf`); for production, it points to the config directory (default `./nginx/conf.d`).
-The frontend image is meant to be built in CI and pushed to GHCR, so VPS nodes only need to pull the image and start the containers (no local frontend build or dist mount required).
-The remote deploy binary now requires an explicit target argument (`staging` or `production`). Staging deploys use staging container names (`nginx-staging` / `pocketbase-staging`), production deploys use production container names (`nginx` / `pocketbase`).
-For path-based ingress deployments, remote staging deploys now default `NGINX_CONF_PATH` to the single file `./nginx/conf.d/staging/default.conf`, while production keeps the directory `./nginx/conf.d`. Mounting the staging server block as a file makes Docker fail fast if the file is missing instead of starting `nginx-staging` with an empty `/etc/nginx/conf.d` directory and no port-80 listener.
-To avoid port collisions when staging and production run on the same host, staging and production should use different compose project names (`-p`) and different frontend volumes:
-- Production: `ifecaro-production` + `frontend_assets_production`
-- Staging: `ifecaro-staging` + `frontend_assets_staging`
-
-> ❌ **禁止混搭（Do not mix）**  
-> GHCR frontend image + `/frontend` copy command is an invalid combination and now blocked by deploy preflight.
-For production deployment, set `NGINX_HTTP_HOST_PORT=80`, `NGINX_HTTPS_HOST_PORT=443`, and `POCKETBASE_HOST_PORT=8090` in the server `.env`.
-When keeping a single public domain (`https://ifecaro.com`) with a path-based staging URL (`/staging`), the production nginx acts as ingress and reverse-proxies `/staging/*` to staging frontend (`18080`) and `/staging/db/*` to staging PocketBase (`18090`).
-The nginx service includes `host.docker.internal:host-gateway` so this forwarding works even when production and staging are started as different compose projects.
-The deploy compose now mounts `./nginx/mime.types` into `/etc/nginx/mime.types`, so staging and production both use the same MIME mapping (including WASM as `application/wasm`).
-
+Production Nginx uses `pocketbase:8090` internally. The production host binding defaults to `127.0.0.1:8090`. An existing `POCKETBASE_HOST_PORT=8090` overrides this and can publish on all interfaces. Staging keeps the host gateway route via `host.docker.internal` on ports 18080 and 18090. Check firewall rules and real reachability before rollout. See [deployment and recovery](docs/PHASE1_DEPLOYMENT.md).
 
 **Production nginx.conf template and VPS sync**
 
 This repository now includes a root-level `nginx.conf` template for production ingress (`./nginx.conf`) and an explicit `./nginx/mime.types` file (including `application/wasm wasm`) for consistent content types.
-If your VPS production container bind-mounts `/etc/nginx/nginx.conf` and `/etc/nginx/mime.types` directly (as in your current setup), copy these files to the deploy path before restarting nginx:
+If your VPS production container bind-mounts `/etc/nginx/nginx.conf` and `/etc/nginx/mime.types` directly, copy these files to the deploy path before restarting nginx:
 
 ```bash
 # From local repo to VPS deploy directory
@@ -568,7 +515,7 @@ scp ./nginx/conf.d/default.conf <DEPLOY_USER>@<DEPLOY_HOST>:<DEPLOY_PATH>/nginx/
 Then reload/recreate nginx on the VPS so the new config is actually applied:
 
 ```bash
-ssh <DEPLOY_USER>@<DEPLOY_HOST> "cd <DEPLOY_PATH> && docker compose -f docker-compose.deploy.yml up -d nginx"
+ssh <DEPLOY_USER>@<DEPLOY_HOST> "cd <DEPLOY_PATH> && docker compose -p ifecaro-production -f docker-compose.production.yml up -d --no-deps nginx"
 # or
 ssh <DEPLOY_USER>@<DEPLOY_HOST> "docker exec nginx nginx -s reload"
 ```
@@ -581,15 +528,7 @@ ssh <DEPLOY_USER>@<DEPLOY_HOST> "docker exec nginx sh -lc 'nginx -T | sed -n \"1
 
 **GHCR tag versioning rules**
 
-- `GHCR_TAG` **must stay in sync** with the version in `Cargo.toml` under `[package] version`.
-- If you add a prefix (e.g. `v<version>` or any other prefix), keep the same underlying version from `Cargo.toml` and include the prefix in `GHCR_TAG`.
-  - Example with `v` prefix: `GHCR_TAG=v{version}` (matches `Cargo.toml` version `{version}`).
-- The deploy tool can generate tags from `GHCR_TAG_FORMAT` (e.g. `v{version}`) when `GHCR_TAG` is not set, using the build-time `CARGO_PKG_VERSION`.
-- CI now builds **two frontend image variants** with public mounts in the generated HTML:
-  - staging: `ghcr.io/.../ifecaro-engine:latest-staging` (default mount `/staging`)
-  - production: `ghcr.io/.../ifecaro-engine:latest` (default root mount)
-
-
+The main branch publishes `<commit>-staging` and `<commit>-production`. After verification the corresponding `<version>-staging` / `<version>-production` and `latest-staging` / `latest` tags can move. The remote launchers set `FRONTEND_IMAGE` to the verified digest, which takes precedence over Compose's `GHCR_TAG` fallback. Keep the deployment digest and commit together for recovery.
 
 The router and PocketBase client share the public mount from `<meta name="ifecaro-base-path">`. Deployed clients use the page origin plus the mount and `/db/api`. Compile-time API overrides apply only to native clients and unmounted development builds. For a separate staging host at its root, set `STAGING_PUBLIC_URL` in Termux and keep `scripts/configure-frontend.sh` beside the launcher. The generated empty mount explicitly selects that host's root. A staging build on the production root or with a mismatched mount stops before loading data.
 
@@ -605,10 +544,7 @@ cargo run --manifest-path tools/deploy-remote/Cargo.toml --release -- staging
 cargo run --manifest-path tools/deploy-remote/Cargo.toml --release -- production
 ```
 
-It intentionally uses only Rust standard library (no clap/anyhow/dotenv/colored), and supports the same environment variables:
-`DEPLOY_USER`, `DEPLOY_HOST`, `DEPLOY_PATH`, `SSH_KEY_FILE`, `SSH_KEY_PATH`, `SSH_KEY_NAME`, optional `DEPLOY_COMPOSE_FILE`, `DEPLOY_ENV_FILE`, `GHCR_TAG`, `GHCR_TAG_FORMAT`,
-`STAGING_API_URL`, `PRODUCTION_API_URL`, `FRONTEND_IMAGE`, `NGINX_CONTAINER_NAME`, `POCKETBASE_CONTAINER_NAME`.
-By default it loads `.env.staging` for `staging` and `.env.production` for `production`, so the two environments remain isolated.
+The binary embeds the scripts at compile time. Rebuild it after script updates. Without an explicit key it uses the OpenSSH profile or agent. Target-specific `*_SSH_KEY_FILE` takes precedence over `SSH_KEY_FILE` and the optional `SSH_KEY_PATH` / `SSH_KEY_NAME` pair. With no profile, supply the matching user and host variables above. Use `DEPLOY_ENV_FILE` for a custom local settings file and `STAGING_PUBLIC_URL` or `PRODUCTION_PUBLIC_URL` for the public origin and mount. Add `--frontend-only` after the target for a pinned frontend switch.
 
 ### Staging vs Production Boundary Definition
 
@@ -617,13 +553,13 @@ By default it loads `.env.staging` for `staging` and `.env.production` for `prod
 | Frontend URL | `https://ifecaro.com/staging` | `https://ifecaro.com/` |
 | Frontend build env | `VITE_APP_ENV=staging` | `VITE_APP_ENV=production` |
 | Frontend API base | Same origin, `/staging/db/api` | Same origin, `/db/api` |
-| Visible environment marker | `ENV=staging` shown in app footer | `ENV=production` shown in app footer |
-| PocketBase / API endpoint | `https://ifecaro.com/staging/db/api` (or `STAGING_API_URL`) | `https://ifecaro.com/db/api` (or `PRODUCTION_API_URL`) |
+| Version marker | `?debugmode=true` | `?debugmode=true` |
+| PocketBase / API endpoint | `https://ifecaro.com/staging/db/api` | `https://ifecaro.com/db/api` |
 | Database / data volume | Staging PocketBase container + staging volume/data directory | Production PocketBase container + production volume/data directory |
 | Container names | `frontend-staging`, `nginx-staging`, `pocketbase-staging` | `frontend`, `nginx`, `pocketbase` |
-| Exposed host ports (default) | `18080`, `18443`, `18090` | `80`, `443`, `8090` |
+| Exposed host ports (default) | `18080`, `18443`, `18090` | `80`, `443`, `127.0.0.1:8090` |
 
-This boundary ensures staging can be visually verified (`ENV=staging`) while keeping API/database/container resources isolated from production.
+Check the actual proxy routes, mounted directories and PocketBase rules on each host. A version marker alone cannot establish isolation.
 
 ### 如何驗證目前線上版本
 
@@ -672,35 +608,9 @@ curl -fsSL https://ifecaro.com/staging/version.json   | jq -e --arg sha "$EXPECT
 
 ### Deployment Pipeline
 
-The automated deployment process includes:
-
-1. **Testing Phase**
-   - ✅ Compilation checks
-   - ✅ 97+ unit tests
-   - ✅ Integration tests
-   - ✅ API mock tests
-
-2. **Build Phase**
-   - 🏗️ Rust release build
-   - 🎯 Dioxus web compilation
-   - 🎨 Tailwind CSS processing
-   - 📦 PWA resource bundling
-
-3. **Deployment Phase**
-   - 📤 Secure SCP upload
-   - 📁 Remote extraction to `frontend/` directory
-   - 🔄 Docker service restart
-   - ✅ Deployment verification
-
-### Manual Deployment
-
-```bash
-# Full production deployment
-docker compose exec app cargo run --bin deploy prod
-
-# Deploy only (skip tests/build)
-docker compose exec app cargo run --bin deploy deploy
-```
+1. GitHub Actions builds and checks the frontend images in GHCR.
+2. An operator selects an environment, digest and commit and runs the Termux or standalone Rust launcher.
+3. The launcher checks the resolved Compose model, runs the selected update and verifies Nginx and the public endpoints. A failed check exits with an error and requires [manual recovery](docs/PHASE1_DEPLOYMENT.md).
 
 ## 🧪 Testing
 
@@ -937,7 +847,7 @@ cargo test --test dashboard_benchmark_tests    # Dashboard performance tests (11
 - **Pre-commit**: Automatically execute complete test suite (150+ tests)
 - **Pre-build**: Run all tests before production compilation
 - **Docker Environment**: Ensures consistent test environment
-- **Automated Deployment**: Tests must pass before deployment
+- **Deployment**: GitHub Actions publishes images. VPS deployment is manual.
 - **Dashboard Validation**: Specialized Dashboard tests integrated into CI pipeline
 
 ### GitHub Actions builds

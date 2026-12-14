@@ -1,136 +1,159 @@
 use std::env;
+use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-use serde::Deserialize;
+// Keep the standalone binary self-contained. Both launchers stream the same
+// transaction to one SSH session, including the lock and post-deploy checks.
+const DEPLOY_SCRIPT: &str = include_str!("../../../scripts/deploy-vps.sh");
+const FRONTEND_SCRIPT: &str = include_str!("../../../scripts/configure-frontend.sh");
 
 fn main() -> Result<(), String> {
-    let deploy_target = parse_deploy_target_from_args()?;
-    load_env_file(&deploy_target);
+    let (target, mode) = parse_args(env::args().skip(1))?;
+    load_env_file(&target);
 
-    let app_version = resolve_app_version();
-    let ghcr_tag = resolve_base_ghcr_tag(app_version);
-    let container_suffix = deploy_target.container_suffix();
-    let compose_project_name = resolve_compose_project_name(&container_suffix);
-    let frontend_container_name = resolve_frontend_container_name(&container_suffix);
-    let nginx_container_name = resolve_nginx_container_name(&container_suffix);
-    let pocketbase_container_name = resolve_pocketbase_container_name(&container_suffix);
-    let deploy_environment = deploy_target.deploy_environment();
-    let api_url = resolve_api_url(&deploy_environment);
-    let nginx_conf_path = resolve_nginx_conf_path(&deploy_environment);
-    let expected_git_sha = required_expected_git_sha()?;
+    let host = required_deploy_ssh_target(&target)?;
+    let command = remote_command(target, mode)?;
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-T",
+        "-o",
+        "StrictHostKeyChecking=yes",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "PasswordAuthentication=no",
+        "-o",
+        "PubkeyAuthentication=yes",
+        "-o",
+        "ConnectTimeout=30",
+    ]);
+    if let Some(known_hosts) = configured("SSH_KNOWN_HOSTS_FILE") {
+        ssh.arg("-o")
+            .arg(format!("UserKnownHostsFile={known_hosts}"));
+    }
+    if let Some(key) = resolve_ssh_key_file(target)? {
+        ssh.arg("-i").arg(key).args(["-o", "IdentitiesOnly=yes"]);
+    }
+    let mut child = ssh
+        .args(["--", &host, &command])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("Failed to start SSH: {e}"))?;
+    let sent = child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(DEPLOY_SCRIPT.as_bytes());
+    let status = child
+        .wait()
+        .map_err(|e| format!("Failed to wait for SSH: {e}"))?;
+    if !status.success() {
+        return Err(format!("Remote deployment failed ({status})"));
+    }
+    sent.map_err(|e| format!("Could not send deployment script: {e}"))
+}
 
-    let deploy_ssh_target = required_deploy_ssh_target(&deploy_target)?;
-    let deploy_path = required_deploy_env(&deploy_target, "DEPLOY_PATH")?;
-    let deploy_compose_file = resolve_deploy_compose_file(&deploy_environment);
-    let ssh_key_file = resolve_ssh_key_file();
-    let known_hosts_file = resolve_known_hosts_file();
+fn parse_args(
+    mut args: impl Iterator<Item = String>,
+) -> Result<(DeployTarget, &'static str), String> {
+    let usage = "Usage: deploy-remote <staging|production> [--frontend-only]";
+    let target = match args
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "staging" => DeployTarget::Staging,
+        "production" => DeployTarget::Production,
+        _ => return Err(usage.into()),
+    };
+    let mode = match args.next().as_deref() {
+        None => "stack",
+        Some("--frontend-only") if args.next().is_none() => "frontend-only",
+        _ => return Err(usage.into()),
+    };
+    Ok((target, mode))
+}
 
-    let frontend_image = resolve_frontend_image(&deploy_environment);
-    preflight_guard_compose_frontend_flow(&deploy_compose_file, &frontend_image)?;
+fn configured(key: &str) -> Option<String> {
+    env::var(key)
+        .ok()
+        .map(|s| s.trim().to_owned())
+        .filter(|s| !s.is_empty())
+}
 
-    let remote_pull_command = format!(
-        "cd {} && GHCR_TAG={} FRONTEND_IMAGE={} VITE_APP_ENV={} VITE_BASE_API_URL={} NGINX_CONF_PATH={} FRONTEND_CONTAINER_NAME={} NGINX_CONTAINER_NAME={} POCKETBASE_CONTAINER_NAME={} docker compose -p {} -f {} pull",
-        deploy_path,
-        shell_escape(&ghcr_tag),
-        shell_escape(&frontend_image),
-        shell_escape(&deploy_environment),
-        shell_escape(&api_url),
-        shell_escape(&nginx_conf_path),
-        shell_escape(&frontend_container_name),
-        shell_escape(&nginx_container_name),
-        shell_escape(&pocketbase_container_name),
-        shell_escape(&compose_project_name),
-        deploy_compose_file
-    );
+fn resolve_ssh_key_file(target: DeployTarget) -> Result<Option<String>, String> {
+    let key_var = match target {
+        DeployTarget::Staging => "STAGING_SSH_KEY_FILE",
+        DeployTarget::Production => "PRODUCTION_SSH_KEY_FILE",
+    };
+    if let Some(file) = configured(key_var).or_else(|| configured("SSH_KEY_FILE")) {
+        return Ok(Some(file));
+    }
+    let path = configured("SSH_KEY_PATH");
+    let name = configured("SSH_KEY_NAME");
+    if path.is_none() && name.is_none() {
+        // Allow OpenSSH to use the selected profile or agent.
+        return Ok(None);
+    }
+    let dir = path
+        .or_else(|| configured("HOME").map(|home| format!("{home}/.ssh")))
+        .ok_or("Set SSH_KEY_PATH when HOME is unset")?;
+    Ok(Some(format!(
+        "{dir}/{}",
+        name.as_deref().unwrap_or("id_rsa")
+    )))
+}
 
-    let pull_status = run_ssh_command(
-        &ssh_key_file,
-        &known_hosts_file,
-        &deploy_ssh_target,
-        &remote_pull_command,
-    )?;
-
-    if !pull_status.success() {
-        return Err("❌ Remote VPS image pull failed".to_string());
+fn remote_command(target: DeployTarget, mode: &str) -> Result<String, String> {
+    let environment = target.deploy_environment();
+    let deploy_path = required_deploy_env(&target, "DEPLOY_PATH")?;
+    let sha = required_expected_git_sha()?;
+    if sha.len() != 40
+        || !sha
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    {
+        return Err("Expected a full lowercase Git SHA".into());
     }
 
-    let remote_frontend_pull_command = format!("docker pull {}", shell_escape(&frontend_image));
-
-    let frontend_pull_output = run_ssh_command_with_output(
-        &ssh_key_file,
-        &known_hosts_file,
-        &deploy_ssh_target,
-        &remote_frontend_pull_command,
-    )?;
-
-    if !frontend_pull_output.status.success() {
-        let stderr_preview =
-            safe_response_preview(&String::from_utf8_lossy(&frontend_pull_output.stderr));
-        return Err(format!(
-            "❌ Remote frontend image pull failed for {} (status: {}). stderr: {}",
-            frontend_image, frontend_pull_output.status, stderr_preview
+    let url = match target {
+        DeployTarget::Staging => {
+            configured("STAGING_PUBLIC_URL").unwrap_or_else(|| "https://ifecaro.com/staging".into())
+        }
+        DeployTarget::Production => {
+            configured("PRODUCTION_PUBLIC_URL").unwrap_or_else(|| "https://ifecaro.com".into())
+        }
+    };
+    let args = [
+        environment.clone(),
+        deploy_path,
+        resolve_deploy_compose_file(&environment),
+        resolve_frontend_image(&environment),
+        sha,
+        url.trim_end_matches('/').to_owned(),
+        FRONTEND_SCRIPT.to_owned(),
+        mode.to_owned(),
+        resolve_compose_project_name(&target.container_suffix()),
+    ];
+    let mut command = format!(
+        "GHCR_TAG={} ",
+        shell_escape(&resolve_base_ghcr_tag(resolve_app_version()))
+    );
+    if configured("NGINX_CONF_PATH").is_some() {
+        command.push_str(&format!(
+            "NGINX_CONF_PATH={} ",
+            shell_escape(&resolve_nginx_conf_path(&environment))
         ));
     }
-
-    verify_remote_image_git_sha(
-        &ssh_key_file,
-        &known_hosts_file,
-        &deploy_ssh_target,
-        &frontend_image,
-        &expected_git_sha,
-    )?;
-
-    let remote_up_command = format!(
-        "cd {} && GHCR_TAG={} FRONTEND_IMAGE={} VITE_APP_ENV={} VITE_BASE_API_URL={} NGINX_CONF_PATH={} FRONTEND_CONTAINER_NAME={} NGINX_CONTAINER_NAME={} POCKETBASE_CONTAINER_NAME={} docker compose -p {} -f {} up -d",
-        deploy_path,
-        shell_escape(&ghcr_tag),
-        shell_escape(&frontend_image),
-        shell_escape(&deploy_environment),
-        shell_escape(&api_url),
-        shell_escape(&nginx_conf_path),
-        shell_escape(&frontend_container_name),
-        shell_escape(&nginx_container_name),
-        shell_escape(&pocketbase_container_name),
-        shell_escape(&compose_project_name),
-        deploy_compose_file
-    );
-
-    let up_status = run_ssh_command(
-        &ssh_key_file,
-        &known_hosts_file,
-        &deploy_ssh_target,
-        &remote_up_command,
-    )?;
-
-    if !up_status.success() {
-        return Err("❌ Remote VPS deployment failed".to_string());
+    command.push_str("bash -s --");
+    for arg in args {
+        command.push(' ');
+        command.push_str(&shell_escape(&arg));
     }
-
-    run_remote_three_layer_verification(
-        &ssh_key_file,
-        &known_hosts_file,
-        &deploy_ssh_target,
-        &deploy_path,
-        &compose_project_name,
-        &deploy_compose_file,
-        &frontend_image,
-        &deploy_environment,
-    )?;
-
-    if deploy_environment == "staging" {
-        rewrite_staging_base_url_on_remote(
-            &ssh_key_file,
-            &known_hosts_file,
-            &deploy_ssh_target,
-            &compose_project_name,
-        )?;
-    }
-
-    println!(
-        "✅ Remote VPS deployment completed (GHCR pull + image SHA verify + docker compose up)"
-    );
-    Ok(())
+    Ok(command)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -162,141 +185,8 @@ impl DeployTarget {
     }
 }
 
-fn parse_deploy_target_from_args() -> Result<DeployTarget, String> {
-    let mut args = env::args();
-    let _program = args.next();
-    let Some(raw_target) = args.next() else {
-        return Err(
-            "❌ Missing deploy target. Usage: deploy-remote <staging|production>".to_string(),
-        );
-    };
-
-    if args.next().is_some() {
-        return Err("❌ Too many arguments. Usage: deploy-remote <staging|production>".to_string());
-    }
-
-    match raw_target.trim().to_ascii_lowercase().as_str() {
-        "staging" => Ok(DeployTarget::Staging),
-        "production" => Ok(DeployTarget::Production),
-        _ => Err(format!(
-            "❌ Invalid deploy target: {}. Usage: deploy-remote <staging|production>",
-            raw_target
-        )),
-    }
-}
-
-fn run_ssh_command_with_output(
-    ssh_key_file: &str,
-    known_hosts_file: &str,
-    ssh_target: &str,
-    remote_command: &str,
-) -> Result<std::process::Output, String> {
-    Command::new("ssh")
-        .args([
-            "-i",
-            ssh_key_file,
-            "-o",
-            &format!("UserKnownHostsFile={}", known_hosts_file),
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "PasswordAuthentication=no",
-            "-o",
-            "PubkeyAuthentication=yes",
-            "-o",
-            "ConnectTimeout=30",
-            ssh_target,
-            remote_command,
-        ])
-        .output()
-        .map_err(|e| format!("failed to run ssh: {}", e))
-}
-
-fn rewrite_staging_base_url_on_remote(
-    ssh_key_file: &str,
-    known_hosts_file: &str,
-    ssh_target: &str,
-    compose_project_name: &str,
-) -> Result<(), String> {
-    let remote_command = build_staging_base_url_rewrite_command(compose_project_name);
-    let status = run_ssh_command(ssh_key_file, known_hosts_file, ssh_target, &remote_command)?;
-
-    if !status.success() {
-        return Err(
-            "❌ Failed to rewrite staging API base URL in remote frontend container".to_string(),
-        );
-    }
-
-    println!(
-        "✅ Rewrote staging API base URL in remote frontend volume for compose project ({})",
-        compose_project_name
-    );
-    Ok(())
-}
-
-fn build_staging_base_url_rewrite_command(compose_project_name: &str) -> String {
-    let inner_script = include_str!("../../../scripts/configure-frontend.sh");
-    let meta = r#"<meta name="ifecaro-base-path" content="/staging">"#;
-    let volume_name = resolve_staging_frontend_assets_volume_name(compose_project_name);
-
-    format!(
-        "docker run --rm -v {}:/shared -w /shared alpine:3.20 sh -c {} sh /staging {}",
-        shell_escape(&volume_name),
-        shell_escape(inner_script),
-        shell_escape(meta)
-    )
-}
-
-fn resolve_staging_frontend_assets_volume_name(compose_project_name: &str) -> String {
-    format!("{}_frontend_assets_staging", compose_project_name)
-}
-fn run_ssh_command(
-    ssh_key_file: &str,
-    known_hosts_file: &str,
-    ssh_target: &str,
-    remote_command: &str,
-) -> Result<std::process::ExitStatus, String> {
-    Command::new("ssh")
-        .args([
-            "-i",
-            ssh_key_file,
-            "-o",
-            &format!("UserKnownHostsFile={}", known_hosts_file),
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "PasswordAuthentication=no",
-            "-o",
-            "PubkeyAuthentication=yes",
-            "-o",
-            "ConnectTimeout=30",
-            ssh_target,
-            remote_command,
-        ])
-        .stdout(Stdio::inherit())
-        .stderr(Stdio::inherit())
-        .status()
-        .map_err(|e| format!("failed to run ssh: {}", e))
-}
-
-fn resolve_known_hosts_file() -> String {
-    if let Ok(known_hosts_file) = env::var("SSH_KNOWN_HOSTS_FILE") {
-        if !known_hosts_file.trim().is_empty() {
-            return known_hosts_file;
-        }
-    }
-
-    if let Ok(home) = env::var("HOME") {
-        if !home.trim().is_empty() {
-            return format!("{}/.ssh/known_hosts", home);
-        }
-    }
-
-    "/root/.ssh/known_hosts".to_string()
-}
-
 fn required_env(name: &str) -> Result<String, String> {
-    env::var(name).map_err(|_| format!("❌ Missing {} environment variable", name))
+    configured(name).ok_or_else(|| format!("❌ Missing {} environment variable", name))
 }
 
 fn required_deploy_env(deploy_target: &DeployTarget, base_name: &str) -> Result<String, String> {
@@ -348,116 +238,6 @@ fn required_expected_git_sha() -> Result<String, String> {
     )
 }
 
-fn verify_remote_image_git_sha(
-    ssh_key_file: &str,
-    known_hosts_file: &str,
-    ssh_target: &str,
-    frontend_image: &str,
-    expected_git_sha: &str,
-) -> Result<(), String> {
-    let remote_command = format!(
-        "docker run --rm --entrypoint cat {} /dist/version.json",
-        shell_escape(frontend_image)
-    );
-
-    let output = Command::new("ssh")
-        .args([
-            "-i",
-            ssh_key_file,
-            "-o",
-            &format!("UserKnownHostsFile={}", known_hosts_file),
-            "-o",
-            "StrictHostKeyChecking=yes",
-            "-o",
-            "PasswordAuthentication=no",
-            "-o",
-            "PubkeyAuthentication=yes",
-            "-o",
-            "ConnectTimeout=30",
-            ssh_target,
-            &remote_command,
-        ])
-        .output()
-        .map_err(|e| format!("❌ Failed to inspect remote frontend image: {}", e))?;
-
-    if !output.status.success() {
-        let stderr_preview = safe_response_preview(&String::from_utf8_lossy(&output.stderr));
-        return Err(format!(
-            "❌ Failed to inspect remote frontend image {} (status: {}). stderr: {}",
-            frontend_image, output.status, stderr_preview
-        ));
-    }
-
-    let payload = String::from_utf8(output.stdout).map_err(|e| {
-        format!(
-            "❌ Failed to parse remote image version payload as UTF-8 from {}: {}",
-            frontend_image, e
-        )
-    })?;
-
-    let deployed_sha = parse_git_sha_from_version_payload(&payload, frontend_image)?;
-    if deployed_sha != expected_git_sha {
-        return Err(format!(
-            "❌ Pulled image SHA mismatch: expected {}, got {} from image {}",
-            expected_git_sha, deployed_sha, frontend_image
-        ));
-    }
-
-    println!(
-        "✅ Verified pulled image git SHA ({}) from {}",
-        deployed_sha, frontend_image
-    );
-    Ok(())
-}
-
-#[derive(Deserialize)]
-struct VersionPayload {
-    git_sha: Option<String>,
-    #[allow(dead_code)]
-    build_time: Option<String>,
-    #[allow(dead_code)]
-    app_version: Option<String>,
-}
-
-fn parse_git_sha_from_version_payload(
-    body: &str,
-    version_endpoint_url: &str,
-) -> Result<String, String> {
-    let response_preview = safe_response_preview(body);
-    let payload = serde_json::from_str::<VersionPayload>(body).map_err(|e| {
-        format!(
-            "❌ Failed to parse version payload from {}: {}. Response preview: {}",
-            version_endpoint_url, e, response_preview
-        )
-    })?;
-
-    let git_sha = payload.git_sha.unwrap_or_default();
-    if git_sha.trim().is_empty() {
-        return Err(format!(
-            "❌ Failed to parse version payload from {}: missing or empty git_sha. Response preview: {}",
-            version_endpoint_url,
-            response_preview
-        ));
-    }
-
-    Ok(git_sha)
-}
-
-fn safe_response_preview(response_body: &str) -> String {
-    let normalized = response_body
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let max_len = 200;
-    let preview: String = normalized.chars().take(max_len).collect();
-
-    if normalized.chars().count() > max_len {
-        format!("{}…", preview)
-    } else {
-        preview
-    }
-}
-
 fn resolve_base_ghcr_tag(cargo_version: &str) -> String {
     if let Ok(existing_tag) = env::var("GHCR_TAG") {
         return existing_tag;
@@ -474,6 +254,11 @@ fn resolve_base_ghcr_tag(cargo_version: &str) -> String {
 }
 
 fn resolve_deploy_compose_file(deploy_environment: &str) -> String {
+    if deploy_environment == "staging" {
+        if let Some(file) = configured("STAGING_DEPLOY_COMPOSE_FILE") {
+            return file;
+        }
+    }
     if let Ok(value) = env::var("DEPLOY_COMPOSE_FILE") {
         let trimmed = value.trim();
         if !trimmed.is_empty() {
@@ -501,115 +286,7 @@ fn resolve_frontend_image(deploy_environment: &str) -> String {
         "latest-staging"
     };
 
-    format!("ghcr.io/muchobien/ifecaro-engine:{}", default_tag)
-}
-
-fn preflight_guard_compose_frontend_flow(
-    deploy_compose_file: &str,
-    frontend_image: &str,
-) -> Result<(), String> {
-    let compose_content = std::fs::read_to_string(deploy_compose_file).map_err(|e| {
-        format!(
-            "❌ Failed to read compose file {} for preflight check: {}",
-            deploy_compose_file, e
-        )
-    })?;
-
-    let uses_ghcr_frontend = frontend_image.contains("ghcr.io/");
-    let contains_legacy_frontend_command = compose_content.contains("/frontend");
-    if uses_ghcr_frontend && contains_legacy_frontend_command {
-        return Err(format!(
-            "❌ Preflight failed: compose file {} contains legacy /frontend flow while FRONTEND_IMAGE points to GHCR ({}). Use /dist copy flow only.",
-            deploy_compose_file, frontend_image
-        ));
-    }
-
-    Ok(())
-}
-
-fn run_remote_three_layer_verification(
-    ssh_key_file: &str,
-    known_hosts_file: &str,
-    ssh_target: &str,
-    deploy_path: &str,
-    compose_project_name: &str,
-    deploy_compose_file: &str,
-    frontend_image: &str,
-    deploy_environment: &str,
-) -> Result<(), String> {
-    let image_check = format!(
-        "docker run --rm --entrypoint cat {} /dist/version.json",
-        shell_escape(frontend_image)
-    );
-    let image_status = run_ssh_command(ssh_key_file, known_hosts_file, ssh_target, &image_check)?;
-    if !image_status.success() {
-        return Err("❌ Three-layer verify failed at image layer (/dist/version.json)".to_string());
-    }
-
-    let frontend_volume_name = if deploy_environment == "production" {
-        format!("{}_frontend_assets_production", compose_project_name)
-    } else {
-        resolve_staging_frontend_assets_volume_name(compose_project_name)
-    };
-    let volume_check = format!(
-        "docker run --rm -v {}:/shared --entrypoint cat alpine:3.20 /shared/version.json",
-        shell_escape(&frontend_volume_name)
-    );
-    let volume_status = run_ssh_command(ssh_key_file, known_hosts_file, ssh_target, &volume_check)?;
-    if !volume_status.success() {
-        return Err(
-            "❌ Three-layer verify failed at shared volume layer (/shared/version.json)"
-                .to_string(),
-        );
-    }
-
-    let nginx_check = format!(
-        "cd {} && docker compose -p {} -f {} exec -T nginx cat /usr/share/nginx/html/version.json",
-        deploy_path,
-        shell_escape(compose_project_name),
-        deploy_compose_file
-    );
-    let nginx_status = run_ssh_command(ssh_key_file, known_hosts_file, ssh_target, &nginx_check)?;
-    if !nginx_status.success() {
-        return Err(
-            "❌ Three-layer verify failed at nginx layer (/usr/share/nginx/html/version.json)"
-                .to_string(),
-        );
-    }
-
-    if deploy_environment == "production" {
-        let external_check = Command::new("curl")
-            .args(["-fsSL", "https://ifecaro.com/version.json"])
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .map_err(|e| format!("❌ Failed to run external production version check: {}", e))?;
-        if !external_check.success() {
-            return Err("❌ Three-layer verify failed at external endpoint https://ifecaro.com/version.json".to_string());
-        }
-    }
-
-    Ok(())
-}
-
-fn resolve_api_url(deploy_environment: &str) -> String {
-    let env_key = if deploy_environment == "production" {
-        "PRODUCTION_API_URL"
-    } else {
-        "STAGING_API_URL"
-    };
-
-    if let Ok(api_url) = env::var(env_key) {
-        if !api_url.trim().is_empty() {
-            return api_url;
-        }
-    }
-
-    if deploy_environment == "production" {
-        "https://ifecaro.com/db/api".to_string()
-    } else {
-        "https://ifecaro.com/staging/db/api".to_string()
-    }
+    format!("ghcr.io/ifecaro/ifecaro-engine:{}", default_tag)
 }
 
 fn resolve_nginx_conf_path(deploy_environment: &str) -> String {
@@ -630,18 +307,6 @@ fn resolve_nginx_conf_path(deploy_environment: &str) -> String {
     }
 }
 
-fn resolve_frontend_container_name(container_suffix: &str) -> String {
-    format!("frontend{}", container_suffix)
-}
-
-fn resolve_nginx_container_name(container_suffix: &str) -> String {
-    format!("nginx{}", container_suffix)
-}
-
-fn resolve_pocketbase_container_name(container_suffix: &str) -> String {
-    format!("pocketbase{}", container_suffix)
-}
-
 fn resolve_compose_project_name(container_suffix: &str) -> String {
     if let Ok(compose_project_name) = env::var("DEPLOY_COMPOSE_PROJECT_NAME") {
         if !compose_project_name.trim().is_empty() {
@@ -658,18 +323,6 @@ fn resolve_compose_project_name(container_suffix: &str) -> String {
 
 fn resolve_app_version() -> &'static str {
     option_env!("IFECARO_APP_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
-}
-
-fn resolve_ssh_key_file() -> String {
-    if let Ok(ssh_key_file) = env::var("SSH_KEY_FILE") {
-        if !ssh_key_file.trim().is_empty() {
-            return ssh_key_file;
-        }
-    }
-
-    let ssh_key_path = env::var("SSH_KEY_PATH").unwrap_or_else(|_| "/root/.ssh".to_string());
-    let ssh_key_name = env::var("SSH_KEY_NAME").unwrap_or_else(|_| "id_rsa".to_string());
-    format!("{}/{}", ssh_key_path, ssh_key_name)
 }
 
 fn shell_escape(value: &str) -> String {
@@ -720,12 +373,11 @@ fn load_env_file(deploy_target: &DeployTarget) {
 
 fn parse_env_value(raw: &str) -> String {
     let value = raw.trim();
-    if value.len() >= 2 {
-        if (value.starts_with('"') && value.ends_with('"'))
-            || (value.starts_with('\'') && value.ends_with('\''))
-        {
-            return value[1..value.len() - 1].to_string();
-        }
+    if value.len() >= 2
+        && ((value.starts_with('"') && value.ends_with('"'))
+            || (value.starts_with('\'') && value.ends_with('\'')))
+    {
+        return value[1..value.len() - 1].to_string();
     }
     value.to_string()
 }
@@ -751,23 +403,53 @@ mod tests {
     }
 
     #[test]
-    fn resolve_api_url_defaults_by_environment() {
-        let _env_guard = env_guard();
-
-        // SAFETY: process environment mutations in this module are serialized by ENV_MUTEX.
-        unsafe {
-            env::remove_var("STAGING_API_URL");
-            env::remove_var("PRODUCTION_API_URL");
+    fn explicit_frontend_only_flag() {
+        for (args, mode) in [
+            (vec!["staging"], "stack"),
+            (vec!["production", "--frontend-only"], "frontend-only"),
+        ] {
+            assert_eq!(
+                parse_args(args.into_iter().map(String::from)).unwrap().1,
+                mode
+            );
         }
+        assert!(parse_args(["staging", "extra"].into_iter().map(String::from)).is_err());
+    }
 
+    #[test]
+    fn frontend_image_defaults_follow_ci() {
+        let _guard = env_guard();
+        env::remove_var("FRONTEND_IMAGE");
         assert_eq!(
-            resolve_api_url("staging"),
-            "https://ifecaro.com/staging/db/api".to_string()
+            resolve_frontend_image("staging"),
+            "ghcr.io/ifecaro/ifecaro-engine:latest-staging"
         );
         assert_eq!(
-            resolve_api_url("production"),
-            "https://ifecaro.com/db/api".to_string()
+            resolve_frontend_image("production"),
+            "ghcr.io/ifecaro/ifecaro-engine:latest"
         );
+    }
+
+    #[test]
+    fn ssh_profile_identity_is_used_unless_explicitly_configured() {
+        let _guard = env_guard();
+        for key in [
+            "SSH_KEY_FILE",
+            "STAGING_SSH_KEY_FILE",
+            "SSH_KEY_NAME",
+            "SSH_KEY_PATH",
+        ] {
+            env::remove_var(key);
+        }
+        assert_eq!(resolve_ssh_key_file(DeployTarget::Staging).unwrap(), None);
+        env::set_var("STAGING_SSH_KEY_FILE", "/explicit/file");
+        assert_eq!(
+            resolve_ssh_key_file(DeployTarget::Staging)
+                .unwrap()
+                .as_deref(),
+            Some("/explicit/file")
+        );
+        env::remove_var("STAGING_SSH_KEY_FILE");
     }
 
     #[test]
@@ -852,67 +534,22 @@ mod tests {
     }
 
     #[test]
-    fn container_names_include_staging_suffix() {
-        assert_eq!(
-            resolve_frontend_container_name("-staging"),
-            "frontend-staging"
-        );
-        assert_eq!(resolve_nginx_container_name("-staging"), "nginx-staging");
-        assert_eq!(
-            resolve_pocketbase_container_name("-staging"),
-            "pocketbase-staging"
-        );
-    }
-
-    #[test]
-    fn parse_git_sha_from_version_payload_succeeds_with_normal_json() {
-        let json = r#"{
-  "git_sha": "abc123",
-  "build_time": "2026-01-01T00:00:00Z"
-}"#;
-        assert_eq!(
-            parse_git_sha_from_version_payload(json, "https://ifecaro.com/version.json"),
-            Ok("abc123".to_string())
-        );
-    }
-
-    #[test]
-    fn parse_git_sha_from_version_payload_fails_when_git_sha_missing() {
-        let json = r#"{ "build_time": "2026-01-01T00:00:00Z" }"#;
-        let result = parse_git_sha_from_version_payload(json, "https://ifecaro.com/version.json");
-
-        let err = result.expect_err("expected missing git_sha to fail");
-        assert!(err.contains("https://ifecaro.com/version.json"));
-        assert!(err.contains("missing or empty git_sha"));
-        assert!(err.contains("Response preview"));
-    }
-
-    #[test]
-    fn staging_base_url_rewrite_command_targets_shared_index_and_volume() {
-        let command = build_staging_base_url_rewrite_command("ifecaro-staging");
-
-        assert!(command.contains("docker run --rm -v 'ifecaro-staging_frontend_assets_staging':/shared -w /shared alpine:3.20 sh -c '"));
-        assert!(command.contains("test -f index.html"));
-        assert!(command
-            .ends_with(r#"sh /staging '<meta name="ifecaro-base-path" content="/staging">'"#));
-    }
-
-    #[test]
-    fn staging_frontend_assets_volume_uses_compose_project_name() {
-        assert_eq!(
-            resolve_staging_frontend_assets_volume_name("ifecaro-staging"),
-            "ifecaro-staging_frontend_assets_staging"
-        );
-    }
-
-    #[test]
-    fn parse_git_sha_from_version_payload_fails_for_non_json_response() {
-        let html = "\n\n<html>\n<body>   502 bad gateway   </body>\n</html>\n";
-        let result = parse_git_sha_from_version_payload(html, "https://ifecaro.com/version.json");
-
-        let err = result.expect_err("expected non-json response to fail");
-        assert!(err.contains("https://ifecaro.com/version.json"));
-        assert!(err.contains("Response preview: <html> <body> 502 bad gateway </body> </html>"));
+    fn deployment_parameters_are_quoted_for_the_remote_shell() {
+        let _guard = env_guard();
+        env::set_var("STAGING_DEPLOY_PATH", "/test path/reader's copy");
+        env::set_var("DEPLOY_EXPECTED_GIT_SHA", "a".repeat(40));
+        env::set_var("STAGING_DEPLOY_COMPOSE_FILE", "site config.yml");
+        let cmd = remote_command(DeployTarget::Staging, "stack").unwrap();
+        assert!(cmd.contains(&format!(
+            "bash -s -- 'staging' {} 'site config.yml'",
+            shell_escape("/test path/reader's copy")
+        )));
+        assert!(cmd.contains(&shell_escape(FRONTEND_SCRIPT)));
+        env::set_var("DEPLOY_EXPECTED_GIT_SHA", "short");
+        assert!(remote_command(DeployTarget::Staging, "stack").is_err());
+        env::remove_var("STAGING_DEPLOY_PATH");
+        env::remove_var("STAGING_DEPLOY_COMPOSE_FILE");
+        env::remove_var("DEPLOY_EXPECTED_GIT_SHA");
     }
 
     #[test]

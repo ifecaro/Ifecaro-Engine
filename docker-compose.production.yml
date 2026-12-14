@@ -1,8 +1,11 @@
 services:
   frontend:
-    image: ${FRONTEND_IMAGE:-ghcr.io/muchobien/ifecaro-engine:${GHCR_TAG:-latest}}
+    image: ${FRONTEND_IMAGE:-ghcr.io/ifecaro/ifecaro-engine:${GHCR_TAG:-latest}}
     container_name: ${FRONTEND_CONTAINER_NAME:-frontend}
     restart: "no"
+    depends_on:
+      pocketbase:
+        condition: service_healthy
     command:
       - sh
       - -c
@@ -13,7 +16,7 @@ services:
       - web
 
   pocketbase:
-    image: ghcr.io/muchobien/pocketbase:latest
+    image: ${POCKETBASE_IMAGE:-ghcr.io/muchobien/pocketbase:0.43.1@sha256:b3e964867b4a3656095548157157cc0df4b2cf07b691a869b2b19fe0f3baadc7}
     container_name: ${POCKETBASE_CONTAINER_NAME:-pocketbase}
     restart: unless-stopped
     command:
@@ -22,13 +25,13 @@ services:
     environment:
       ENCRYPTION: ${PB_ENCRYPTION_KEY}
     ports:
-      - "${POCKETBASE_HOST_PORT:-8090}:8090"
+      - "${POCKETBASE_HOST_PORT:-127.0.0.1:8090}:8090"
     volumes:
-      - ./data:/pb_data
+      - ${PB_DATA_DIR:-./data}:/pb_data
       - ./public:/pb_public
       - ./hooks:/pb_hooks
     healthcheck:
-      test: wget --no-verbose --tries=1 --spider http://localhost:8090/api/health || exit 1
+      test: wget -Y off --no-verbose --tries=1 --spider http://127.0.0.1:8090/api/health || exit 1
       interval: 5s
       timeout: 5s
       retries: 5
@@ -36,7 +39,7 @@ services:
       - web
 
   nginx:
-    image: nginx:1.27-alpine
+    image: ${NGINX_IMAGE:-nginx:1.30-alpine@sha256:f0727776f9401cbf050049551a438f4a5343b007220b14c9432af54a0bb9a849}
     container_name: ${NGINX_CONTAINER_NAME:-nginx}
     restart: always
     extra_hosts:
@@ -47,7 +50,12 @@ services:
     volumes:
       - ./certs:/etc/nginx/certs:ro
       - ./nginx/mime.types:/etc/nginx/mime.types:ro
-      - ${NGINX_CONF_PATH:-./nginx/conf.d}:/etc/nginx/conf.d:ro
+      - type: bind
+        source: ${NGINX_CONF_PATH:-./nginx/conf.d}
+        target: /etc/nginx/conf.d
+        read_only: true
+        bind:
+          create_host_path: false
       - frontend_assets_production:/usr/share/nginx/html:ro
     depends_on:
       frontend:
