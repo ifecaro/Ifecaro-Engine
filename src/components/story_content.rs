@@ -46,6 +46,7 @@ pub struct StoryContentProps {
     pub max_times: Signal<Vec<u32>>,
     pub progress_started: Signal<Vec<bool>>,
     pub disabled_by_countdown: Signal<Vec<bool>>,
+    pub disabled_for: Signal<String>,
     pub reader_mode: bool,
     pub chapter_title: String,
     pub current_paragraph_id: Signal<String>,
@@ -191,7 +192,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
 
     // Use current paragraph ID signal passed from props
     let current_paragraph_id_signal = props.current_paragraph_id.clone();
-    let disabled_for = use_signal(String::new);
+    let disabled_for = props.disabled_for;
     let language_state = use_context::<Signal<LanguageState>>();
     // Current interface language
     let current_language = language_state.read().current_language.clone();
@@ -298,7 +299,8 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                             Vec::new()
                         };
 
-                    let mut current_disabled = vec![false; disabled_by_countdown.peek().len()];
+                    let mut current_disabled =
+                        vec![false; story_ctx.peek().countdowns.peek().len()];
                     for &index in &disabled_indices {
                         if index < current_disabled.len() {
                             current_disabled[index] = true;
@@ -1035,20 +1037,21 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                                             ),
                                             onanimationend: move |_| {
                                                 // 只有在 animation 正常運行 (非 paused) 狀態下，才在結束時停用選項
-                                                if !countdown_paused {
-                                                    let mut arr = disabled_by_countdown.write();
-                                                    if !arr.get(index).copied().unwrap_or(false) {
-                                                        arr[index] = true;
-                                                        // Save disabled state to IndexedDB (excluding settings chapter)
-                                                        let is_settings_chapter = story_ctx_clone.read().is_settings_chapter();
-                                                        if !current_paragraph_id_clone.is_empty() && !is_settings_chapter {
-                                                            let current_paragraph_id_clone_for_db = current_paragraph_id_clone.clone();
-                                                            let index_for_db = index;
-                                                            spawn_local(async move {
-                                                                let _ = set_disabled_choice_to_indexeddb(&current_paragraph_id_clone_for_db, index_for_db as u32).await;
-                                                            });
-                                                        }
-                                                    }
+                                                if countdown_paused
+                                                    || *current_paragraph_id_signal.peek() != current_paragraph_id_clone
+                                                    || *disabled_for.peek() != current_paragraph_id_clone
+                                                {
+                                                    return;
+                                                }
+                                                let mut mask = disabled_by_countdown.write();
+                                                let Some(disabled) = mask.get_mut(index) else { return };
+                                                if *disabled { return; }
+                                                *disabled = true;
+                                                if !current_paragraph_id_clone.is_empty() && !story_ctx_clone.read().is_settings_chapter() {
+                                                    let id = current_paragraph_id_clone.clone();
+                                                    spawn_local(async move {
+                                                        let _ = set_disabled_choice_to_indexeddb(&id, index as u32).await;
+                                                    });
                                                 }
                                             },
                                         }

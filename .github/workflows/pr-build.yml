@@ -34,6 +34,9 @@ jobs:
           cargo test --manifest-path tools/deploy-remote/Cargo.toml -- --test-threads=1
           bash tests/deployment.sh
 
+      - name: Test offline story checks
+        run: python3 -B -m unittest discover -s tests -p 'test_check_story.py'
+
       - name: Verify player storage in Chrome
         timeout-minutes: 5
         run: |
@@ -58,7 +61,16 @@ jobs:
           chmod +x dx
 
       - name: Dioxus web build (release)
+        env:
+          VITE_APP_ENV: production
         run: '"$RUNNER_TEMP/dx" build --locked --release --platform web --bin ifecaro'
+
+      - name: Replay synthetic story branches in Chrome
+        timeout-minutes: 5
+        run: |
+          dist=target/dx/ifecaro/release/web/public
+          (cd "$dist" && sh "$GITHUB_WORKSPACE/scripts/configure-frontend.sh" "" '<meta name="ifecaro-base-path" content="">')
+          "$RUNNER_TEMP/reader-tests/bin/python" -B tests/phase3_reader.py "$dist" production
 
   publish-staging:
     name: Publish PR staging image

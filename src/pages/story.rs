@@ -10,10 +10,7 @@ use crate::services::api::{get_all_records, ApiError};
 use crate::services::indexeddb::get_choice_from_indexeddb;
 use crate::services::indexeddb::get_settings_from_indexeddb;
 use crate::services::indexeddb::set_setting_to_indexeddb;
-use crate::services::indexeddb::{
-    get_latest_character_state_from_indexeddb, set_latest_character_state_to_indexeddb,
-    set_random_choice_to_indexeddb,
-};
+use crate::services::indexeddb::{set_random_choice_to_indexeddb, update_latest_character_state};
 use crate::utils::theme::{apply_theme_class, ThemeMode};
 use dioxus::prelude::*;
 use dioxus_core::fc_to_builder;
@@ -360,8 +357,83 @@ pub fn paragraph_has_translation(paragraphs: &[Paragraph], paragraph_id: &str, l
     paragraphs
         .iter()
         .find(|p| p.id.trim() == paragraph_id.trim())
-        .map(|p| p.texts.iter().any(|t| t.lang == lang))
-        .unwrap_or(false)
+        .is_some_and(|p| {
+            p.texts
+                .iter()
+                .any(|t| t.lang == lang && !t.paragraphs.trim().is_empty())
+        })
+}
+
+fn playable_targets(
+    choice: &ComplexChoice,
+    caption: &str,
+    paragraphs: &[Paragraph],
+    lang: &str,
+) -> Vec<String> {
+    if caption.trim().is_empty() {
+        return Vec::new();
+    }
+    choice
+        .to
+        .iter()
+        .map(|id| id.trim())
+        .filter(|id| !id.is_empty() && paragraph_has_translation(paragraphs, id, lang))
+        .map(str::to_owned)
+        .collect()
+}
+
+// Both ordinary selections and elapsed timers must resume at their destination.
+fn record_progress(mut history: Signal<Vec<String>>, expanded: &[Paragraph], target: &str) {
+    let Some(last) = expanded.last() else { return };
+    let chapter_id = last.chapter_id.clone();
+    if chapter_id.is_empty() || chapter_id == "settingschapter" {
+        return;
+    }
+    let mut ids = history.peek().clone();
+    if ids.is_empty() {
+        ids = expanded.iter().map(|p| p.id.clone()).collect();
+    }
+    ids = update_choice_history(ids, target);
+    let array = js_sys::Array::new();
+    for id in &ids {
+        array.push(&JsValue::from_str(id));
+    }
+    history.set(ids);
+    spawn_local(async move {
+        if crate::services::indexeddb::set_choices_to_indexeddb(&chapter_id, &array)
+            .await
+            .is_err()
+        {
+            tracing::error!("Failed to save chapter progress");
+        }
+    });
+}
+
+fn save_impacts(impacts: Vec<Impact>) {
+    spawn_local(async move {
+        let update = Closure::wrap(Box::new(move |previous: JsValue| {
+            // Missing is a new player. A malformed saved snapshot must survive.
+            let state = if previous.is_undefined() {
+                CharacterStateSnapshot::default()
+            } else if let Some(snapshot) = previous
+                .as_string()
+                .and_then(|raw| serde_json::from_str(&raw).ok())
+            {
+                snapshot
+            } else {
+                return JsValue::UNDEFINED;
+            };
+            serde_json::to_string(&state.apply_impacts(&impacts))
+                .map(JsValue::from)
+                .unwrap_or(JsValue::UNDEFINED)
+        }) as Box<dyn FnMut(JsValue) -> JsValue>);
+        if update_latest_character_state(update.as_ref().unchecked_ref())
+            .await
+            .is_err()
+        {
+            tracing::error!("Failed to save character state");
+        }
+    });
 }
 
 #[component]
@@ -410,7 +482,9 @@ pub fn Story(props: StoryProps) -> Element {
     let max_times = use_signal(|| vec![]);
     let progress_started = use_signal(|| vec![]);
     let disabled_by_countdown = use_signal(|| vec![]);
+    let disabled_for = use_signal(String::new);
     let auto_restored = use_signal(|| false);
+    let mut history_loaded = use_signal(|| false);
     let show_chapter_title = use_signal(|| true);
     let mut paragraphs_load_state = use_signal(|| LoadState::NotRequested);
     let mut chapters_load_state = use_signal(|| LoadState::NotRequested);
@@ -645,11 +719,7 @@ pub fn Story(props: StoryProps) -> Element {
         let mut enabled_choices = enabled_choices.clone();
         let _paragraph_data = paragraph_data.clone();
         let state = state.clone();
-        let _story_context = story_context.clone();
-        let mut _expanded_paragraphs = _expanded_paragraphs.clone();
-        let _settings_context = settings_context.clone();
-        let last_target_id = Rc::new(RefCell::new(String::new()));
-        let _last_target_id = last_target_id.clone();
+        let _expanded_paragraphs = _expanded_paragraphs;
         use_effect(move || {
             if !story_ready() {
                 return;
@@ -659,80 +729,40 @@ pub fn Story(props: StoryProps) -> Element {
             let paragraph = expanded_vec.last();
             if let Some(paragraph) = paragraph {
                 current_paragraph.set(Some(paragraph.clone()));
-                if let Some(text) = paragraph
-                    .texts
+                let lang = state().current_language;
+                let Some(text) = paragraph.texts.iter().find(|t| t.lang == lang) else {
+                    current_text.set(None);
+                    current_choices.set(Vec::new());
+                    enabled_choices.set(HashSet::new());
+                    return;
+                };
+                current_text.set(Some(text.clone()));
+                let loaded = _paragraph_data.read();
+                let choices: Vec<Choice> = paragraph
+                    .choices
                     .iter()
-                    .find(|t| t.lang == state().current_language)
-                {
-                    current_text.set(Some(text.clone()));
-                    let choices: Vec<Choice> = paragraph
-                        .choices
-                        .iter()
-                        .enumerate()
-                        .map(|(index, c)| {
-                            let choice: StoryChoice = StoryChoice::Complex(c.clone());
-                            let mut choice_obj: Choice = choice.into();
-                            if let Some(text) = paragraph
-                                .texts
-                                .iter()
-                                .find(|t| t.lang == state().current_language)
-                            {
-                                if let Some(caption) = text.choices.get(index) {
-                                    choice_obj.caption = caption.clone().into();
-                                }
-                            }
-                            // Check if there are multiple targets, if so perform random selection
-                            if c.to.len() > 1 {
-                                // Randomly select one target from multi-target choice, but avoid staying on the
-                                // same paragraph (i.e. target id == current paragraph id). If after filtering there
-                                // are no valid candidates, fall back to the original list.
-                                let mut rng = rand::rng();
-                                let mut candidates: Vec<String> =
-                                    c.to.iter()
-                                        .filter(|id| *id != &paragraph.id)
-                                        .cloned()
-                                        .collect();
-
-                                if candidates.is_empty() {
-                                    candidates = c.to.clone();
-                                }
-
-                                let selected_target = candidates
-                                    .iter()
-                                    .choose(&mut rng)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                choice_obj.action.to = Cow::Owned(selected_target.clone());
-
-                                // Asynchronously record choice to IndexedDB
-                                let paragraph_id = paragraph.id.clone();
-                                let choice_index = index as u32;
-                                let original_choices = c.to.clone();
-                                let selected = selected_target.clone();
-                                spawn_local(async move {
-                                    let js_array = js_sys::Array::new();
-                                    for choice in &original_choices {
-                                        js_array.push(&JsValue::from_str(choice));
-                                    }
-                                    set_random_choice_to_indexeddb(
-                                        &paragraph_id,
-                                        choice_index,
-                                        &js_array,
-                                        &selected,
-                                    );
-                                });
-                            } else if !c.to.is_empty() {
-                                choice_obj.action.to =
-                                    Cow::Owned(c.to.first().cloned().unwrap_or_default());
-                            }
-                            choice_obj
-                        })
-                        .collect();
-                    current_choices.set(choices.clone());
-                    // Compute enabled targets using the relaxed rule.
-                    let enabled = compute_enabled_choices(&choices);
-                    enabled_choices.set(enabled);
-                }
+                    .enumerate()
+                    .map(|(index, c)| {
+                        let mut choice: Choice = StoryChoice::Complex(c.clone()).into();
+                        let caption = text.choices.get(index).cloned().unwrap_or_default();
+                        let mut targets = playable_targets(c, &caption, &loaded, &lang);
+                        if targets.iter().any(|id| id != &paragraph.id) {
+                            targets.retain(|id| id != &paragraph.id);
+                        }
+                        // Keep indexes stable even when multiple options target the
+                        // same node and just one of the captions is untranslated.
+                        choice.caption = caption.into();
+                        choice.action.to = Cow::Owned(
+                            targets
+                                .into_iter()
+                                .choose(&mut rand::rng())
+                                .unwrap_or_default(),
+                        );
+                        choice
+                    })
+                    .collect();
+                enabled_choices.set(compute_enabled_choices(&choices));
+                current_choices.set(choices);
             }
         });
     }
@@ -815,13 +845,20 @@ pub fn Story(props: StoryProps) -> Element {
                                                 }
 
                                                 let mut available_choices = Vec::new();
-                                                for (i, _c) in text.choices.iter().enumerate() {
+                                                for (i, caption) in text.choices.iter().enumerate()
+                                                {
                                                     if let Some(complex_choice) =
                                                         current.choices.get(i)
                                                     {
-                                                        if !complex_choice.to.is_empty() {
-                                                            available_choices
-                                                                .push((i, complex_choice.clone()));
+                                                        let mut candidate = complex_choice.clone();
+                                                        candidate.to = playable_targets(
+                                                            complex_choice,
+                                                            caption,
+                                                            &_paragraph_data.read(),
+                                                            &text.lang,
+                                                        );
+                                                        if !candidate.to.is_empty() {
+                                                            available_choices.push((i, candidate));
                                                         }
                                                     }
                                                 }
@@ -887,7 +924,14 @@ pub fn Story(props: StoryProps) -> Element {
                                                 let paragraph_id = &random_choice_paragraph_ids[i];
                                                 let idx = random_choice_indices[i];
                                                 let chosen_target = if let Ok(js_value) = result {
-                                                    if let Some(s) = js_value.as_string() {
+                                                    if let Some(s) = js_sys::Reflect::get(
+                                                        &js_value,
+                                                        &"selectedChoice".into(),
+                                                    )
+                                                    .ok()
+                                                    .and_then(|v| v.as_string())
+                                                    .filter(|s| original_choices.contains(s))
+                                                    {
                                                         s
                                                     } else {
                                                         // 沒有紀錄才隨機
@@ -1071,9 +1115,6 @@ pub fn Story(props: StoryProps) -> Element {
                 return;
             }
             let chapters = story_ctx_signal.read().chapters.read().clone();
-            if chapters.is_empty() {
-                return;
-            }
             choice_ids_initialized.set(true);
             let mut story_context = story_ctx_signal.clone();
             spawn(async move {
@@ -1097,6 +1138,7 @@ pub fn Story(props: StoryProps) -> Element {
                 if !all_ids.is_empty() && current_ids != all_ids {
                     story_context.write().choice_ids.set(all_ids);
                 }
+                history_loaded.set(true);
             });
             ()
         });
@@ -1178,135 +1220,72 @@ pub fn Story(props: StoryProps) -> Element {
         });
     }
 
-    // ===== New impact: Append timeout_to paragraph when countdown expires =====
+    // A disabled choice belongs to one paragraph. The next paragraph may
+    // have a completely different timer at the same numeric index.
     {
-        let disabled_by_countdown = disabled_by_countdown.clone();
-        let mut _expanded_paragraphs = _expanded_paragraphs.clone();
-        let paragraph_data = paragraph_data.clone();
-        let story_context = story_context.clone();
+        let mut expanded = _expanded_paragraphs;
+        let mut restored = auto_restored;
+        let history = story_context.peek().choice_ids;
         use_effect(move || {
-            let disabled_vec = disabled_by_countdown.read().clone();
-            if disabled_vec.is_empty() {
+            if !story_ready()
+                || !history_loaded()
+                || *story_context.read().is_settings_chapter.read()
+            {
                 return;
             }
-
-            let mut expanded_vec = _expanded_paragraphs.read().clone();
-            let current_para_opt = expanded_vec.last().cloned();
-            let current_para = match current_para_opt {
-                Some(p) => p,
-                None => return,
+            let path = expanded.read();
+            let Some(current) = path.last() else { return };
+            if *disabled_for.read() != current.id {
+                return;
+            }
+            // Do not replay a persisted timeout on top of a later save
+            // while the initial history is being restored.
+            if !*restored.peek() && history.peek().last().is_some_and(|id| id != &current.id) {
+                return;
+            }
+            let lang = state().current_language;
+            let loaded = paragraph_data.read();
+            let disabled = disabled_by_countdown.read();
+            let Some(text) = current.texts.iter().find(|text| text.lang == lang) else {
+                return;
             };
-
-            for (idx, is_disabled) in disabled_vec.iter().enumerate() {
-                if *is_disabled {
-                    if let Some(choice) = current_para.choices.get(idx) {
-                        if let Some(timeout_raw) = choice.timeout_to.clone() {
-                            // Allow comma-separated list of IDs for multi-select support.
-                            let timeout_ids: Vec<String> = timeout_raw
-                                .split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect();
-
-                            // Find the first candidate that has not been loaded.
-                            let candidate = timeout_ids
-                                .into_iter()
-                                .find(|id| !expanded_vec.iter().any(|p| &p.id == id));
-
-                            if let Some(timeout_id) = candidate {
-                                // First, try cached paragraphs
-                                if let Some(target_para) = paragraph_data
-                                    .read()
-                                    .iter()
-                                    .find(|p| p.id == timeout_id)
-                                    .cloned()
-                                {
-                                    let mut expanded_vec = expanded_vec.clone();
-                                    expanded_vec.push(target_para.clone());
-                                    let mut ap = _expanded_paragraphs.clone();
-                                    Timeout::new(0, move || {
-                                        ap.set(expanded_vec);
-                                    })
-                                    .forget();
-                                    continue;
-                                }
-
-                                // Otherwise, fetch from API asynchronously
-                                let timeout_id_clone = timeout_id.clone();
-                                let mut paragraph_data_sig = paragraph_data.clone();
-                                let mut expanded_sig = _expanded_paragraphs.clone();
-                                let mut story_ctx_clone = story_context.clone();
-
-                                spawn_local(async move {
-                                    let fetch_url = resolve_api_url(&format!(
-                                        "{}/{}",
-                                        PARAGRAPHS.trim_start_matches('/'),
-                                        timeout_id_clone
-                                    ));
-                                    let client = reqwest::Client::new();
-                                    if let Ok(resp) = client.get(&fetch_url).send().await {
-                                        if resp.status().is_success() {
-                                            if let Ok(txt) = resp.text().await {
-                                                if let Ok(paragraph) =
-                                                    serde_json::from_str::<Paragraph>(&txt)
-                                                {
-                                                    // Update global dataset
-                                                    let mut data_vec =
-                                                        paragraph_data_sig.read().clone();
-                                                    if !data_vec
-                                                        .iter()
-                                                        .any(|p| p.id == paragraph.id)
-                                                    {
-                                                        data_vec.push(paragraph.clone());
-                                                        {
-                                                            let mut pd = paragraph_data_sig.clone();
-                                                            let data_clone = data_vec.clone();
-                                                            Timeout::new(0, move || {
-                                                                pd.set(data_clone);
-                                                            })
-                                                            .forget();
-                                                        }
-                                                        story_ctx_clone
-                                                            .write()
-                                                            .paragraphs
-                                                            .set(data_vec);
-                                                    }
-
-                                                    // Append to expanded path
-                                                    let mut expanded_now =
-                                                        expanded_sig.read().clone();
-                                                    if !expanded_now
-                                                        .iter()
-                                                        .any(|p| p.id == paragraph.id)
-                                                    {
-                                                        expanded_now.push(paragraph);
-                                                        let mut es = expanded_sig.clone();
-                                                        Timeout::new(0, move || {
-                                                            es.set(expanded_now);
-                                                        })
-                                                        .forget();
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                });
-                            }
-                        }
-                    }
+            for (index, choice) in current.choices.iter().enumerate() {
+                if !disabled.get(index).copied().unwrap_or(false)
+                    || choice.time_limit.unwrap_or(0) == 0
+                    || text.choices.get(index).is_none_or(|label| {
+                        playable_targets(choice, label, &loaded, &lang).is_empty()
+                    })
+                {
+                    continue;
                 }
+                // The complete collection is already loaded. Never fetch a hidden
+                // or untranslated target just because its ID occurs in timeout_to.
+                let Some(raw) = choice.timeout_to.as_deref() else {
+                    continue;
+                };
+                let Some(next) = raw
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty() && !path.iter().any(|p| p.id == *id))
+                    .find_map(|id| {
+                        loaded.iter().find(|p| {
+                            p.id == id
+                                && p.texts
+                                    .iter()
+                                    .any(|t| t.lang == lang && !t.paragraphs.trim().is_empty())
+                        })
+                    })
+                else {
+                    continue;
+                };
+                restored.set(true);
+                record_progress(history, &path, &next.id);
+                let mut updated = path.clone();
+                updated.push(next.clone());
+                drop(path);
+                expanded.set(updated);
+                break;
             }
-
-            // Persist any in-place changes only if different to avoid reactive loop
-            if _expanded_paragraphs.read().as_slice() != expanded_vec.as_slice() {
-                let mut ap = _expanded_paragraphs.clone();
-                let vec_clone = expanded_vec.clone();
-                Timeout::new(0, move || {
-                    ap.set(vec_clone);
-                })
-                .forget();
-            }
-            ()
         });
     }
 
@@ -1323,40 +1302,13 @@ pub fn Story(props: StoryProps) -> Element {
             let expanded_vec = _expanded_paragraphs.read().clone();
             let last_paragraph = expanded_vec.last().cloned();
 
-            if let Some(ref last) = last_paragraph {
-                if let Some(choice) = last.choices.get(choice_index) {
-                    if let Some(impacts) = &choice.impacts {
-                        let relevant: Vec<Impact> = impacts
-                            .iter()
-                            .filter(|impact| {
-                                matches!(
-                                    impact,
-                                    Impact::CharacterAttribute { .. } | Impact::Relationship { .. }
-                                )
-                            })
-                            .cloned()
-                            .collect();
-
-                        if !relevant.is_empty() {
-                            spawn_local(async move {
-                                let base_state: CharacterStateSnapshot =
-                                    get_latest_character_state_from_indexeddb()
-                                        .await
-                                        .ok()
-                                        .and_then(|val| val.as_string())
-                                        .and_then(|raw| serde_json::from_str(&raw).ok())
-                                        .unwrap_or_default();
-
-                                let updated = base_state.apply_impacts(&relevant);
-
-                                if let Ok(serialized) = serde_json::to_string(&updated) {
-                                    let _ =
-                                        set_latest_character_state_to_indexeddb(&serialized).await;
-                                }
-                            });
-                        }
-                    }
-                }
+            if let Some(impacts) = last_paragraph
+                .as_ref()
+                .and_then(|last| last.choices.get(choice_index))
+                .and_then(|choice| choice.impacts.as_ref())
+                .filter(|impacts| !impacts.is_empty())
+            {
+                save_impacts(impacts.clone());
             }
 
             if let Some(ref last) = last_paragraph {
@@ -1385,33 +1337,7 @@ pub fn Story(props: StoryProps) -> Element {
                             &selected,
                         );
                     } else {
-                        // Always build history from existing stored choice_ids to preserve the full
-                        // navigation path even after page reloads.  Fallback to currently expanded
-                        // paragraphs if the history is still empty (e.g. very first choice).
-                        let existing_history = story_context.read().choice_ids.read().clone();
-                        let mut ids: Vec<String> = if existing_history.is_empty() {
-                            expanded_vec.iter().map(|p| p.id.clone()).collect()
-                        } else {
-                            existing_history
-                        };
-
-                        ids = update_choice_history(ids, &goto);
-                        // 更新 context 內的 choice_ids，避免其他 impact 將 expanded 還原
-                        story_context.write().choice_ids.set(ids.clone());
-                        let js_array = js_sys::Array::new();
-                        for id in &ids {
-                            js_array.push(&JsValue::from_str(id));
-                        }
-                        let chapter_id = last.chapter_id.clone();
-                        if chapter_id != "settingschapter" {
-                            spawn_local(async move {
-                                let _ = crate::services::indexeddb::set_choices_to_indexeddb(
-                                    &chapter_id,
-                                    &js_array,
-                                )
-                                .await;
-                            });
-                        }
+                        record_progress(story_context.peek().choice_ids, &expanded_vec, &goto);
                     }
                 }
             }
@@ -1835,6 +1761,7 @@ pub fn Story(props: StoryProps) -> Element {
                 max_times: max_times.clone(),
                 progress_started: progress_started.clone(),
                 disabled_by_countdown: disabled_by_countdown.clone(),
+                disabled_for,
                 reader_mode: reader_mode,
                 chapter_title: chapter_title,
                 current_paragraph_id: current_paragraph_id,

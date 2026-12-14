@@ -79,6 +79,9 @@ extern "C" {
         choice_index: u32,
     ) -> Result<JsValue, JsValue>;
 
+    #[wasm_bindgen(js_name = updateLatestCharacterState, catch)]
+    pub async fn update_latest_character_state(update: &js_sys::Function) -> Result<(), JsValue>;
+
     #[wasm_bindgen(js_name = setLatestCharacterStateToIndexedDB, catch)]
     pub async fn set_latest_character_state_to_indexeddb(
         state_json: &str,
