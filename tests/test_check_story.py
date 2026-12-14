@@ -8,7 +8,7 @@ from pathlib import Path
 
 from scripts.check_story import audit
 
-START = "storystartpoint"
+START = "node_0"
 
 
 def scene(key, *choices):
@@ -34,7 +34,7 @@ class StoryAudit(unittest.TestCase):
 
     def report(self, nodes, **kwargs):
         self.write("paragraphs", pages(nodes, 2))
-        return audit(self.folder, **kwargs)
+        return audit(self.folder, START, **kwargs)
 
     def test_graph_and_timer_semantics(self):
         root = scene(START, dict(to=["a", "b"], time_limit=3, timeout_to=" c , d "),
@@ -103,7 +103,7 @@ class StoryAudit(unittest.TestCase):
                     [a, dict(b, items=a["items"])], {"items": [], "page": 1}, [], "bad"]:
             with self.subTest(raw=raw), self.assertRaises(ValueError):
                 self.write("paragraphs", raw)
-                audit(self.folder)
+                audit(self.folder, START)
 
     def test_invalid_or_ambiguous_records(self):
         root = scene(START)
@@ -114,8 +114,11 @@ class StoryAudit(unittest.TestCase):
                 self.report(nodes)
 
     def test_cli_separates_pending_content_from_bad_input_and_omits_prose(self):
-        cmd = [sys.executable, "scripts/check_story.py", str(self.folder)]
+        cmd = [sys.executable, "scripts/check_story.py", str(self.folder), "--start", START]
         self.write("paragraphs", {"items": [scene(START)]})
+        missing_start = subprocess.run(cmd[:-2], capture_output=True)
+        self.assertEqual(missing_start.returncode, 2)
+        self.assertIn(b"--start", missing_start.stderr)
         result = subprocess.run(cmd, capture_output=True, text=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertNotIn("Synthetic body", result.stdout)

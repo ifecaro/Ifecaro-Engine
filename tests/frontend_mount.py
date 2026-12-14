@@ -53,6 +53,7 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
     page = browser.new_page(service_workers="block", locale="en-US")
     page.set_default_timeout(30000)
     calls, invalid, assets = [], [], set()
+    characters = []
 
     def intercept(route):
         req = route.request
@@ -66,7 +67,8 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
             calls.append((req.method, collection))
             if req.method != "GET":
                 return route.fulfill(json=PARAGRAPH)
-            items = {"chapters": [CHAPTER], "paragraphs": [PARAGRAPH]}.get(collection, [])
+            items = {"chapters": [CHAPTER], "paragraphs": [PARAGRAPH],
+                     "characters": characters}.get(collection, [])
             return route.fulfill(json=dict(items=items, page=1, totalPages=1,
                                            totalItems=len(items), perPage=30))
         if req.resource_type == "document":
@@ -104,6 +106,20 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
         assert page.url.startswith(base + "/"), page.url
         assert {".js", ".wasm", ".css"} <= assets, assets
 
+    def check_impact_editor():
+        page.get_by_text("Select Chapter", exact=True).last.click()
+        page.get_by_text("Test chapter", exact=True).last.click()
+        page.get_by_text("Add Option", exact=True).first.click()
+        add = page.get_by_text("Add impact", exact=True).first
+        add.wait_for()
+        if not characters:
+            assert add.is_disabled(), "The editor must not invent a default character"
+            return
+        add.click()
+        options = page.locator('select:has(option[value="actor_a"]) option')
+        options.first.wait_for(state="attached")
+        assert options.evaluate_all("rows => rows.map(o => o.value)") == ["actor_a"]
+
     # A previous staging visit in this tab must not change production history.
     page.add_init_script("sessionStorage.setItem('ifecaro_staging_prefix', 'true')")
     page.goto(base + "/")
@@ -118,10 +134,15 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
         check(path.endswith("dashboard"))
         assert urlsplit(page.url).path == mount + path, page.url
         page.get_by_text(f"ENV={env}", exact=False).first.wait_for(state="attached")
+        if path.endswith("dashboard"):
+            check_impact_editor()
+            characters.append({"id": "actor_a", "char_id": "A", "role": None})
         calls.clear()
         page.reload()
         check(path.endswith("dashboard"))
         assert urlsplit(page.url).path == mount + path, page.url
+        if path.endswith("dashboard"):
+            check_impact_editor()
     # Hold a write transaction while the story enqueues a disabled-choice read.
     # Release it only after the router has unmounted the reader.
     page.evaluate("""async name => {

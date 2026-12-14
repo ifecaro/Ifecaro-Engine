@@ -65,11 +65,12 @@ jobs:
           VITE_APP_ENV: production
         run: '"$RUNNER_TEMP/dx" build --locked --release --platform web --bin ifecaro'
 
-      - name: Replay synthetic story branches in Chrome
+      - name: Test Dashboard and reader with synthetic data in Chrome
         timeout-minutes: 5
         run: |
           dist=target/dx/ifecaro/release/web/public
           (cd "$dist" && sh "$GITHUB_WORKSPACE/scripts/configure-frontend.sh" "" '<meta name="ifecaro-base-path" content="">')
+          "$RUNNER_TEMP/reader-tests/bin/python" -B tests/frontend_mount.py "$dist" production
           "$RUNNER_TEMP/reader-tests/bin/python" -B tests/phase3_reader.py "$dist" production
 
   publish-staging:

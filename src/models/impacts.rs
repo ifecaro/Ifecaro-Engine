@@ -68,7 +68,7 @@ pub enum Impact {
     },
     Flag {
         character_id: String,
-        /// Path inside traits_flags (e.g. ["saved_the_boy"]).
+        /// Path inside traits_flags (e.g. ["flag_a"]).
         path: Vec<String>,
         value: Value,
     },

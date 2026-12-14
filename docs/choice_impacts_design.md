@@ -4,36 +4,36 @@ This page captures the impact schema for PocketBase plus the Rust-side shapes us
 
 ## JSON schema for `choices.impacts`
 
-Each choice stores an array of impact objects. The schema is intentionally explicit and tagged so Rust can deserialize with `serde(tag = "type")`.
+Each choice stores an array of impact objects. The identifiers below are synthetic. The schema is intentionally explicit and tagged so Rust can deserialize with `serde(tag = "type")`.
 
 ```json
 [
   {
     "type": "character_attribute",
-    "character_id": "Spain",
+    "character_id": "actor_a",
     "field": "morality",
     "op": "add",
     "value": -20
   },
   {
     "type": "character_attribute",
-    "character_id": "Spain",
+    "character_id": "actor_a",
     "field": "stress",
     "op": "add",
     "value": 25
   },
   {
     "type": "relationship",
-    "from_id": "Spain",
-    "to_id": "Father",
+    "from_id": "actor_a",
+    "to_id": "actor_b",
     "field": "trust",
     "op": "add",
     "value": -15
   },
   {
     "type": "flag",
-    "character_id": "Spain",
-    "path": ["traits_flags", "left_the_boy"],
+    "character_id": "actor_a",
+    "path": ["flag_a"],
     "value": true
   }
 ]
@@ -44,31 +44,6 @@ Impact types:
 - `character_attribute`: Adjusts a numeric field on a single character. `field` matches a column in `attributes`. `op` can be `add` (delta), `set` (absolute), or `scale` (percentage multiplier such as `80` to shrink by 20%). Attribute values clamp to `[0, 100]`.
 - `relationship`: Adjusts a numeric field for a `from_id` → `to_id` row. Values clamp to `[-100, 100]`.
 - `flag`: Sets a boolean (or JSON) value inside `traits_flags`. `path` is an array of keys; nested objects are created on demand.
-
-### Worked story examples
-
-*“Leave the boy behind” choice*
-
-```json
-[
-  {"type": "character_attribute", "character_id": "Spain", "field": "morality", "op": "add", "value": -30},
-  {"type": "character_attribute", "character_id": "Spain", "field": "stress", "op": "add", "value": 15},
-  {"type": "relationship", "from_id": "Spain", "to_id": "AhCheng", "field": "trust", "op": "add", "value": -10},
-  {"type": "flag", "character_id": "Spain", "path": ["traits_flags", "left_the_boy"], "value": true}
-]
-```
-
-*“Carry the boy with us” choice*
-
-```json
-[
-  {"type": "character_attribute", "character_id": "Spain", "field": "morality", "op": "add", "value": 25},
-  {"type": "character_attribute", "character_id": "Spain", "field": "fatigue", "op": "add", "value": 20},
-  {"type": "relationship", "from_id": "Spain", "to_id": "AhCheng", "field": "trust", "op": "add", "value": 12},
-  {"type": "relationship", "from_id": "Spain", "to_id": "Father", "field": "respect", "op": "add", "value": 10},
-  {"type": "flag", "character_id": "Spain", "path": ["traits_flags", "saved_the_boy"], "value": true}
-]
-```
 
 ## Rust data model
 

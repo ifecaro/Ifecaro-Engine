@@ -47,7 +47,7 @@ def reader(browser, dist, env, nodes):
     page.route_web_socket("**/*", lambda ws: None)
     page.on("pageerror", lambda err: errors.append(str(err)))
     page.set_default_timeout(12000)
-    page.add_init_script(f"window.dbName = {json.dumps(database)};" + """
+    page.add_init_script(f"window.dbName = {json.dumps(database)}; window.startId = {json.dumps(START)};" + """
         window.saved = async (store, key) => {
             const db = await new Promise((resolve, reject) => {
                 const open = indexedDB.open(window.dbName);
@@ -118,11 +118,11 @@ def multiple_targets(browser, dist, env):
     nodes = [scene(START, ("Draw", ["missing", "blank", "ok"], {})),
              paragraph("blank", " "), scene("ok")]
     with reader(browser, dist, env, nodes) as page:
-        assert not page.evaluate("saved('random_choices', 'storystartpoint:0')")
+        assert not page.evaluate("saved('random_choices', window.startId + ':0')")
         page.get_by_text("Draw", exact=True).click()
         page.get_by_text("Scene ok", exact=True).wait_for()
         page.wait_for_function("""async () =>
-            (await saved('random_choices', 'storystartpoint:0'))?.selectedChoice === 'ok'""")
+            (await saved('random_choices', window.startId + ':0'))?.selectedChoice === 'ok'""")
         assert not page.evaluate("saved('choices', 'chapter1')")
 
 
@@ -141,7 +141,7 @@ def auto_read(browser, dist, env):
             tx.objectStore('settings').put('true', 'settings_done');
             tx.objectStore('random_choices').put({
                 originalChoices: ['north', 'south'], selectedChoice: 'south'
-            }, 'storystartpoint:0');
+            }, window.startId + ':0');
             db.close();
             await new Promise(resolve => { tx.oncomplete = () => resolve(); });
         }""")
@@ -160,7 +160,7 @@ def timeouts(browser, dist, env):
     ]
     with reader(browser, dist, env, nodes) as page:
         # The first timer must not expire the second choice at the same index.
-        page.wait_for_function("async () => (await saved('disabled_choices', 'storystartpoint'))?.includes(0)")
+        page.wait_for_function("async () => (await saved('disabled_choices', window.startId))?.includes(0)")
         page.get_by_text("Second", exact=True).wait_for()
         page.wait_for_function("async () => (await saved('choices', 'chapter1'))?.includes('middle')")
         assert not page.get_by_text("Scene late", exact=True).count()

@@ -103,7 +103,7 @@ def cycle_edges(graph):
     return loops
 
 
-def audit(folder, start="storystartpoint", locales=(), review=None):
+def audit(folder, start, locales=(), review=None):
     chapters = records(folder, "chapters")
     all_nodes = records(folder, "paragraphs")
     require(start in all_nodes, f"Missing start {start}")
@@ -227,7 +227,7 @@ def audit(folder, start="storystartpoint", locales=(), review=None):
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("folder", type=Path, help="directory containing chapters.json and paragraphs.json")
-    cli.add_argument("--start", default="storystartpoint")
+    cli.add_argument("--start", required=True, help="Start node ID in the external export")
     cli.add_argument("--locale", action="append", default=[], help="repeat for release locales, defaults to all observed")
     cli.add_argument("--review", type=Path, help="author-approved endings, locked choices and loop edges")
     args = cli.parse_args()

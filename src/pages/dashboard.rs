@@ -21,7 +21,6 @@ use dioxus_toastr::{use_toast, ToastHandle, ToastKind, ToastRequest};
 use gloo_timers::callback::Timeout;
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
-use wasm_bindgen_futures::spawn_local;
 
 #[derive(Props, Clone, PartialEq)]
 pub struct DashboardProps {
@@ -213,73 +212,43 @@ pub fn Dashboard(_props: DashboardProps) -> Element {
     let mut character_options = use_signal(|| Vec::<CharacterOption>::new());
     let mut relationship_options = use_signal(|| Vec::<RelationshipOption>::new());
 
-    {
-        let mut character_options = character_options.clone();
-        let mut relationship_options = relationship_options.clone();
-
-        use_effect(move || {
-            spawn_local(async move {
-                let client = reqwest::Client::new();
-
-                if character_options.read().is_empty() {
-                    if let Ok(response) = client
-                        .get(format!("{}{}", base_api_url(), CHARACTERS))
-                        .send()
-                        .await
-                    {
-                        if let Ok(data) = response.json::<CharacterResponse>().await {
-                            character_options.set(data.items);
-                        }
-                    }
-                    if character_options.read().is_empty() {
-                        character_options.set(vec![
-                            CharacterOption {
-                                id: "Spain".into(),
-                                char_id: "Spain".into(),
-                                role: Some("Leader".into()),
-                            },
-                            CharacterOption {
-                                id: "AhCheng".into(),
-                                char_id: "AhCheng".into(),
-                                role: Some("Scout".into()),
-                            },
-                        ]);
-                    }
+    // Only the configured API supplies selectable records. An empty response
+    // or a failed request must not introduce new IDs into the editor.
+    use_effect(move || {
+        spawn(async move {
+            let client = reqwest::Client::new();
+            if let Ok(response) = client
+                .get(format!("{}{}", base_api_url(), CHARACTERS))
+                .send()
+                .await
+                .and_then(|response| response.error_for_status())
+            {
+                if let Ok(data) = response.json::<CharacterResponse>().await {
+                    character_options.set(data.items);
                 }
+            }
 
-                if relationship_options.read().is_empty() {
-                    if let Ok(response) = client
-                        .get(format!("{}{}", base_api_url(), RELATIONSHIPS))
-                        .send()
-                        .await
-                    {
-                        if let Ok(data) = response.json::<RelationshipResponse>().await {
-                            let opts = data
-                                .items
-                                .iter()
-                                .map(|r| RelationshipOption {
-                                    id: r.id.clone(),
-                                    from_id: r.from_id.clone(),
-                                    to_id: r.to_id.clone(),
-                                })
-                                .collect();
-                            relationship_options.set(opts);
-                        }
-                    }
-
-                    if relationship_options.read().is_empty() {
-                        relationship_options.set(vec![RelationshipOption {
-                            id: "Spain-AhCheng".into(),
-                            from_id: "Spain".into(),
-                            to_id: "AhCheng".into(),
-                        }]);
-                    }
+            if let Ok(response) = client
+                .get(format!("{}{}", base_api_url(), RELATIONSHIPS))
+                .send()
+                .await
+                .and_then(|response| response.error_for_status())
+            {
+                if let Ok(data) = response.json::<RelationshipResponse>().await {
+                    relationship_options.set(
+                        data.items
+                            .into_iter()
+                            .map(|r| RelationshipOption {
+                                id: r.id,
+                                from_id: r.from_id,
+                                to_id: r.to_id,
+                            })
+                            .collect(),
+                    );
                 }
-            });
-
-            (|| {})()
+            }
         });
-    }
+    });
 
     // Signal to indicate async submit in progress
     let is_submitting = use_signal(|| false);
