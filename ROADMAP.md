@@ -2,13 +2,13 @@
 
 2026-12-13 UTC · [ifecaro/Ifecaro-Engine · main @ acfa676](https://github.com/ifecaro/Ifecaro-Engine/commit/acfa6768689fa3b943706556fa813bf8514fd521) · [查核報告與 PR 摘要](docs/ROADMAP_AUDIT.md)
 
-> **Phase 1 進度（2026-12-14 UTC）**　[#243](https://github.com/ifecaro/Ifecaro-Engine/pull/243) 已合併。[隔離部署與回復演練](docs/PHASE1_DEPLOYMENT.md)通過。尚未確認 VPS 生效版本與資料隔離，建議維持暫停 Staging Dashboard 編輯及發布。
+> **Phase 2 進度（2026-12-14 UTC）**　[#244](https://github.com/ifecaro/Ifecaro-Engine/pull/244) 已合併。[閱讀進度隔離、分頁與瀏覽器測試](docs/PHASE2_READER.md)已在隔離環境驗證。實機版本和後端權限仍待查核，建議維持暫停 Staging Dashboard 編輯及發布。
 
 ## 1. 如何使用
 
 本清單由提供的 Roadmap 更新，保留 18 個 ID 和各階段驗收條件。狀態連至本次結論。勾選只代表該條件已有證據，未勾選的項目包括部分通過、需現場查證及待決策事項。下次評估以當時的 main 和資料快照重查。
 
-- **P0** 優先保護環境和資料。先處理 [IFC-101 路由](docs/ROADMAP_AUDIT.md#staging)，平行核對 [IFC-103 實機與權限](docs/ROADMAP_AUDIT.md#vps)，再處理 [IFC-202 同源存檔](docs/ROADMAP_AUDIT.md#state)。
+- **P0** 優先保護環境和資料。部署前先核對 [IFC-101 路由](docs/ROADMAP_AUDIT.md#staging)、[IFC-103 實機與權限](docs/ROADMAP_AUDIT.md#vps)及 [IFC-202 存檔相容性](docs/PHASE2_READER.md)。
 - **P1** 著重引擎、建置和第一章。**P2** 涵蓋需核定的進階工具與閱讀體驗。IFC-202 因重現跨環境共用進度，由原 P1 提升為 P0，僅限隔離問題。
 - 沿用 Rust、Dioxus/WASM、PocketBase 與 Nginx。以驗收結果決定下一個獨立 PR，已證實存在的功能不重做。部署、修改 VPS、正式資料或劇情均須另行授權。
 - 受阻項目見 [VPS 唯讀清單](docs/ROADMAP_AUDIT.md#vps) 與 [作者待確認事項](docs/ROADMAP_AUDIT.md#branches)。不記錄私鑰、Token、密碼或玩家資料。
@@ -107,28 +107,28 @@
 
 | ID | 優先級 | 任務 | 狀態 | 查核結果與下一步 |
 |---|---|---|---|---|
-| IFC-201 | P1 | `.ifecaro` Loader、加密與章節 Key 管理 | [待實作](docs/ROADMAP_AUDIT.md#loader) | 分頁模擬只讀第一頁。IndexedDB 若先讀隨機分支，v6 會少兩個儲存區。 |
-| IFC-202 | P0 | PocketBase 玩家狀態與 Session 恢復 | [待實作](docs/ROADMAP_AUDIT.md#state) | 重整可續讀，跨環境卻共用進度。帳號、權限與跨裝置規格另待確認。 |
-| IFC-203 | P1 | Dioxus Runtime、WASM 與建置環境 | [待驗收](docs/ROADMAP_AUDIT.md#web) | 主路由可啟動。字型預載與行動版示範按鈕仍有缺口。 |
+| IFC-201 | P1 | `.ifecaro` Loader、加密與章節 Key 管理 | [待驗收](docs/PHASE2_READER.md) | 已驗證 JSON 多頁載入及 IndexedDB v7 補表。現行故事沒有二進位或章節 Key 流程。 |
+| IFC-202 | P0 | PocketBase 玩家狀態與 Session 恢復 | [待驗收](docs/PHASE2_READER.md) | 已隔離兩站本機進度並保留正式站原庫。帳號、權限、跨裝置及並行一致性另待確認。 |
+| IFC-203 | P1 | Dioxus Runtime、WASM 與建置環境 | [待驗收](docs/PHASE2_READER.md) | 已修正離開故事頁時的崩潰，驗證掛載、manifest 與行動尺寸點擊。尚未驗證 Android／Termux 實機。 |
 
 ### IFC-201 — 故事 Loader 與本機儲存
 
 歷史設計包含 `K_app`、`K_user`、`K_chapter`、StoryBinary、Hash 段落 ID、IndexedDB。先查核是否仍採此方案。原本提過的 per-node 加密、完整故事切換與真實後端下載不自動納入本階段。
 
 - [x] 確認現有故事格式、ID 來源及讀取流程。
-- [ ] 定義 JSON 版本與相容策略，驗證多頁資料載入。
+- [x] 定義 JSON 版本與相容策略，驗證多頁資料載入。
 - [x] 驗證 JSON 正常載入、重整、BOM、截斷資料與 HTTP 503。
 - [ ] 若採二進位格式，補測損毀檔案與錯誤 Key。
 - [ ] 若日後採用使用者／章節獨立 Key，另驗證跨使用者與跨章節隔離、金鑰生命週期與本機快取。現行 JSON 流程不適用。
-- [ ] 確認 IndexedDB 適用時的版本升級、資料清理與錯誤回復。
+- [x] 確認 IndexedDB 適用時的版本升級、資料清理與錯誤回復。
 - [x] 記錄瀏覽器端的安全限制。可解密的內容仍可能被授權使用者擷取。前端內嵌秘密不可作為可信安全邊界。
-- [ ] 補足實際缺少的單元／整合測試，若目前採用其他格式或儲存方式，先記錄差異。
+- [x] 補足實際缺少的單元／整合測試，若目前採用其他格式或儲存方式，先記錄差異。
 
 ### IFC-202 — 玩家狀態與 Session
 
 歷史設計希望儲存 scene、stats、flags、countdown、injuries、trust 等精確狀態。不將每回合生成的整篇劇情全文寫入玩家狀態資料庫。故事正文與玩家存檔是不同概念。
 
-- [ ] 隔離同源兩環境的設定、路徑、停用、隨機與角色資料，保留既有正式進度。
+- [x] 隔離同源兩環境的設定、路徑、停用、隨機與角色資料，保留既有正式進度。
 - [ ] 確認現有 schema、migration、身份驗證及 API rules。
 - [x] 以隔離存檔重現開局、分支選擇與重整續讀。
 - [ ] 驗證重新登入、跨帳號與 Session 恢復。
@@ -141,10 +141,11 @@
 
 - [x] 使用 repo 規定的工具鏈及 CI 命令，重現開發、PR、正式與 Staging Web 建置。
 - [x] 主要路由可初始化和重整，已執行無頭瀏覽器測試。
-- [ ] 處理字型、manifest 與行動版示範按鈕，再驗證資源和操作。
-- [ ] 僅在能重現時修復歷史 Runtime scope panic、空白畫面、Trunk entry point、Termux 的 wasm-bindgen 相容問題。
+- [x] 處理字型、manifest 與行動版示範按鈕，再驗證資源和操作。
+- [x] 重現並修正切換至 Dashboard 後，延遲的讀取結果寫入已卸載元件造成的 panic。
+- [ ] 僅在能重現時處理其他空白畫面、Trunk entry point、Termux 的 wasm-bindgen 相容問題。
 - [x] 記錄 Termux 實機測試限制和 Linux CI 建置方式。
-- [ ] 保留最小重現步驟、測試結果及修復證據。
+- [x] 保留最小重現步驟、測試結果及修復證據。
 
 ## 5. Phase 3 — 第一章故事分支與內容驗證
 
