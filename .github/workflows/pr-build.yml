@@ -34,6 +34,13 @@ jobs:
           cargo test --manifest-path tools/deploy-remote/Cargo.toml -- --test-threads=1
           bash tests/deployment.sh
 
+      - name: Verify player storage in Chrome
+        timeout-minutes: 5
+        run: |
+          python3 -m venv "$RUNNER_TEMP/reader-tests"
+          "$RUNNER_TEMP/reader-tests/bin/pip" install playwright==1.62.0
+          "$RUNNER_TEMP/reader-tests/bin/python" tests/phase2_reader.py
+
       - name: Cargo check
         run: cargo check --locked --all-targets
 

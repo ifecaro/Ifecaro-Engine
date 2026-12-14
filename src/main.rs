@@ -1,4 +1,6 @@
 #[cfg(target_arch = "wasm32")]
+use crate::constants::config::session_key;
+#[cfg(target_arch = "wasm32")]
 use console_error_panic_hook;
 #[cfg(target_arch = "wasm32")]
 use tracing_wasm;
@@ -134,6 +136,9 @@ fn main() {
                 return;
             }
         };
+        services::indexeddb::configure_player_storage(constants::config::player_storage_name(
+            constants::config::app_env_label(),
+        ));
         cache_initial_query_and_hash();
         // Install the public mount before Dioxus creates a default WebHistory.
         // A second history would already have rewritten custom deployment URLs.
@@ -153,6 +158,9 @@ fn App() -> Element {
         };
 
         // WebHistory can temporarily strip the query before the route layout mounts.
+        use_context_provider(|| {
+            components::settings::DebugMode(constants::config::should_show_story_debug_info())
+        });
         let show_version = use_hook(should_show_version_label);
         let app_version = app_version_label();
         let app_env = app_env_label();
@@ -213,9 +221,9 @@ fn cache_initial_query_and_hash() {
     let initial_search = location.search().unwrap_or_default();
     let initial_hash = location.hash().unwrap_or_default();
 
-    let _ = storage.set_item("ifecaro_initial_path", &path);
-    let _ = storage.set_item("ifecaro_initial_search", &initial_search);
-    let _ = storage.set_item("ifecaro_initial_hash", &initial_hash);
+    let _ = storage.set_item(&session_key("initial_path"), &path);
+    let _ = storage.set_item(&session_key("initial_search"), &initial_search);
+    let _ = storage.set_item(&session_key("initial_hash"), &initial_hash);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -234,9 +242,9 @@ fn cache_latest_query_and_hash() {
         return;
     }
 
-    let _ = storage.set_item("ifecaro_latest_path", &path);
-    let _ = storage.set_item("ifecaro_latest_search", &search);
-    let _ = storage.set_item("ifecaro_latest_hash", &hash);
+    let _ = storage.set_item(&session_key("latest_path"), &path);
+    let _ = storage.set_item(&session_key("latest_search"), &search);
+    let _ = storage.set_item(&session_key("latest_hash"), &hash);
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -247,33 +255,33 @@ fn restore_initial_query_and_hash_if_stripped() {
     };
 
     let initial_path = storage
-        .get_item("ifecaro_initial_path")
+        .get_item(&session_key("initial_path"))
         .ok()
         .flatten()
         .unwrap_or_default();
     let initial_search = storage
-        .get_item("ifecaro_initial_search")
+        .get_item(&session_key("initial_search"))
         .ok()
         .flatten()
         .unwrap_or_default();
     let initial_hash = storage
-        .get_item("ifecaro_initial_hash")
+        .get_item(&session_key("initial_hash"))
         .ok()
         .flatten()
         .unwrap_or_default();
 
     let latest_path = storage
-        .get_item("ifecaro_latest_path")
+        .get_item(&session_key("latest_path"))
         .ok()
         .flatten()
         .unwrap_or_default();
     let latest_search = storage
-        .get_item("ifecaro_latest_search")
+        .get_item(&session_key("latest_search"))
         .ok()
         .flatten()
         .unwrap_or_default();
     let latest_hash = storage
-        .get_item("ifecaro_latest_hash")
+        .get_item(&session_key("latest_hash"))
         .ok()
         .flatten()
         .unwrap_or_default();
@@ -307,9 +315,9 @@ fn restore_initial_query_and_hash_if_stripped() {
             return;
         }
 
-        let _ = storage.remove_item("ifecaro_initial_path");
-        let _ = storage.remove_item("ifecaro_initial_search");
-        let _ = storage.remove_item("ifecaro_initial_hash");
+        let _ = storage.remove_item(&session_key("initial_path"));
+        let _ = storage.remove_item(&session_key("initial_search"));
+        let _ = storage.remove_item(&session_key("initial_hash"));
         return;
     }
 
@@ -418,7 +426,7 @@ fn NodeRuntimePanel(
 
     rsx! {
         div {
-            class: "fixed bottom-4 right-4 z-50 max-w-md rounded bg-white/90 p-4 text-sm shadow-lg dark:bg-black/70",
+            class: "fixed bottom-16 sm:bottom-2 right-4 z-50 max-w-md rounded bg-white/90 p-4 text-sm shadow-lg dark:bg-black/70",
             h3 { class: "mb-2 font-bold", "Node Runtime Demo" }
             p { "Node: {state.current_node_id}" }
             p { "Outcome tier: {outcome_tier}" }

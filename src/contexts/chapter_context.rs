@@ -6,7 +6,9 @@ use wasm_bindgen_futures::spawn_local;
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
 pub struct Chapter {
     pub id: String,
+    #[serde(default)]
     pub titles: Vec<ChapterTitle>,
+    #[serde(default)]
     pub order: i32,
 }
 
@@ -53,79 +55,14 @@ pub fn ChapterProvider(props: ChapterProviderProps) -> Element {
                 let chapters_url = format!("{}{}", base_api_url(), CHAPTERS);
                 let client = reqwest::Client::new();
 
-                match client.get(&chapters_url).send().await {
-                    Ok(response) => {
-                        let status = response.status();
-                        if status.is_success() {
-                            match response.json::<serde_json::Value>().await {
-                                Ok(chapters_data) => {
-                                    if let Some(items) =
-                                        chapters_data.get("items").and_then(|i| i.as_array())
-                                    {
-                                        let chapters: Vec<Chapter> = items
-                                            .iter()
-                                            .filter_map(|item| {
-                                                let id = item.get("id")?.as_str()?.to_string();
-                                                let titles = item
-                                                    .get("titles")?
-                                                    .as_array()?
-                                                    .iter()
-                                                    .filter_map(|title_obj| {
-                                                        let lang = title_obj
-                                                            .get("lang")?
-                                                            .as_str()?
-                                                            .to_string();
-                                                        let title = title_obj
-                                                            .get("title")?
-                                                            .as_str()?
-                                                            .to_string();
-                                                        Some(ChapterTitle { lang, title })
-                                                    })
-                                                    .collect();
-                                                let order =
-                                                    item.get("order")?.as_i64().unwrap_or(0) as i32;
-                                                Some(Chapter { id, titles, order })
-                                            })
-                                            .collect();
-
-                                        // Sort by order
-                                        let mut sorted_chapters = chapters;
-                                        sorted_chapters.sort_by(|a, b| a.order.cmp(&b.order));
-
-                                        state.write().set_chapters(sorted_chapters);
-                                    }
-                                }
-                                Err(error) => {
-                                    tracing::error!(
-                                        base_api_url = %base_api_url(),
-                                        endpoint = %CHAPTERS,
-                                        url = %chapters_url,
-                                        status = %status,
-                                        error = %error,
-                                        "Failed to parse chapters json"
-                                    );
-                                }
-                            }
-                        } else {
-                            tracing::error!(
-                                base_api_url = %base_api_url(),
-                                endpoint = %CHAPTERS,
-                                url = %chapters_url,
-                                status = %status,
-                                error = "non-success status",
-                                "Chapters request returned non-success status"
-                            );
-                        }
+                match crate::services::api::get_all_records::<Chapter>(&client, &chapters_url).await
+                {
+                    Ok(mut chapters) => {
+                        chapters.sort_by_key(|chapter| chapter.order);
+                        state.write().set_chapters(chapters);
                     }
                     Err(error) => {
-                        tracing::error!(
-                            base_api_url = %base_api_url(),
-                            endpoint = %CHAPTERS,
-                            url = %chapters_url,
-                            status = "request_send_failed",
-                            error = %error,
-                            "Chapters request failed"
-                        );
+                        tracing::error!(url = %chapters_url, %error, "Could not load chapters")
                     }
                 }
             }

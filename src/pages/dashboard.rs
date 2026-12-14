@@ -1060,138 +1060,94 @@ pub fn Dashboard(_props: DashboardProps) -> Element {
                             if status.is_success() {
                                 // Reload paragraph data
                                 let paragraphs_url = format!("{}{}", base_api_url(), PARAGRAPHS);
-                                match client.get(&paragraphs_url).send().await {
-                                    Ok(response) => {
-                                        if response.status().is_success() {
-                                            match response.json::<Data>().await {
-                                                Ok(data) => {
-                                                    // Update paragraph data in context
-                                                    paragraph_state
-                                                        .write()
-                                                        .set_paragraphs(data.items.clone());
+                                match crate::services::api::get_all_records::<ContextParagraph>(
+                                    &client,
+                                    &paragraphs_url,
+                                )
+                                .await
+                                {
+                                    Ok(items) => {
+                                        // Update paragraph data in context
+                                        paragraph_state.write().set_paragraphs(items);
 
-                                                    // --- NEW: keep local UI state in sync ---
-                                                    if is_edit_mode_flag {
-                                                        // Refresh `selected_paragraph` and associated UI signals
-                                                        let updated_para_opt = {
-                                                            if let Some(curr_id) =
-                                                                selected_paragraph
-                                                                    .read()
-                                                                    .as_ref()
-                                                                    .map(|p| p.id.clone())
-                                                            {
-                                                                paragraph_state
-                                                                    .read()
-                                                                    .get_by_id(&curr_id)
-                                                            } else {
-                                                                None
-                                                            }
-                                                        };
-
-                                                        if let Some(updated_para) = updated_para_opt
-                                                        {
-                                                            // Update the selected paragraph signal
-                                                            selected_paragraph
-                                                                .set(Some(updated_para.clone()));
-
-                                                            // Update paragraph content and choices for the current editing language
-                                                            if let Some(text) = updated_para
-                                                                .texts
-                                                                .iter()
-                                                                .find(|t| {
-                                                                    t.lang
-                                                                        == *paragraph_language
-                                                                            .read()
-                                                                })
-                                                            {
-                                                                // Update paragraph body text
-                                                                paragraphs_signal
-                                                                    .set(text.paragraphs.clone());
-
-                                                                // Re-generate choices and related caches using existing helper
-                                                                let (new_choices, _new_paragraphs) =
-                                                                    process_paragraph_select(
-                                                                        text,
-                                                                        &updated_para,
-                                                                        &paragraph_state,
-                                                                        &paragraph_language,
-                                                                        &language_state
-                                                                            .read()
-                                                                            .current_language
-                                                                            .clone(),
-                                                                    );
-
-                                                                choices_signal
-                                                                    .set(new_choices.clone());
-
-                                                                // Sync reducer state so UI reflects latest data
-                                                                let dispatch =
-                                                                    dispatch_choice.clone();
-                                                                let converted = new_choices
-                                                                    .iter()
-                                                                    .cloned()
-                                                                    .map(ChoiceStruct::from_tuple)
-                                                                    .collect::<Vec<_>>();
-                                                                (dispatch.clone())(CAct::SetList(
-                                                                    converted,
-                                                                ));
-                                                            }
-                                                        }
-                                                    } else {
-                                                        // After creating a new paragraph, reset the form for a clean slate
-                                                        paragraphs_signal.set(String::new());
-                                                        choices_signal.set(Vec::new());
-                                                        // Clear reducer list as well
-                                                        let dispatch = dispatch_choice.clone();
-                                                        (dispatch.clone())(CAct::SetList(
-                                                            Vec::new(),
-                                                        ));
-
-                                                        // Reset selected chapter so that user explicitly selects again
-                                                        selected_chapter.set(String::new());
-                                                    }
-
-                                                    push_toast(
-                                                        &toast,
-                                                        ToastKind::Success,
-                                                        submit_success_text.clone(),
-                                                        3000,
-                                                    );
-                                                    is_submitting.set(false);
+                                        // --- NEW: keep local UI state in sync ---
+                                        if is_edit_mode_flag {
+                                            // Refresh `selected_paragraph` and associated UI signals
+                                            let updated_para_opt = {
+                                                if let Some(curr_id) = selected_paragraph
+                                                    .read()
+                                                    .as_ref()
+                                                    .map(|p| p.id.clone())
+                                                {
+                                                    paragraph_state.read().get_by_id(&curr_id)
+                                                } else {
+                                                    None
                                                 }
-                                                Err(e) => {
-                                                    push_toast(
-                                                        &toast,
-                                                        ToastKind::Error,
-                                                        format!(
-                                                            "{}: {}",
-                                                            submit_failed_text.clone(),
-                                                            e
-                                                        ),
-                                                        3000,
-                                                    );
-                                                    is_submitting.set(false);
+                                            };
+
+                                            if let Some(updated_para) = updated_para_opt {
+                                                // Update the selected paragraph signal
+                                                selected_paragraph.set(Some(updated_para.clone()));
+
+                                                // Update paragraph content and choices for the current editing language
+                                                if let Some(text) = updated_para
+                                                    .texts
+                                                    .iter()
+                                                    .find(|t| t.lang == *paragraph_language.read())
+                                                {
+                                                    // Update paragraph body text
+                                                    paragraphs_signal.set(text.paragraphs.clone());
+
+                                                    // Re-generate choices and related caches using existing helper
+                                                    let (new_choices, _new_paragraphs) =
+                                                        process_paragraph_select(
+                                                            text,
+                                                            &updated_para,
+                                                            &paragraph_state,
+                                                            &paragraph_language,
+                                                            &language_state
+                                                                .read()
+                                                                .current_language
+                                                                .clone(),
+                                                        );
+
+                                                    choices_signal.set(new_choices.clone());
+
+                                                    // Sync reducer state so UI reflects latest data
+                                                    let dispatch = dispatch_choice.clone();
+                                                    let converted = new_choices
+                                                        .iter()
+                                                        .cloned()
+                                                        .map(ChoiceStruct::from_tuple)
+                                                        .collect::<Vec<_>>();
+                                                    (dispatch.clone())(CAct::SetList(converted));
                                                 }
                                             }
                                         } else {
-                                            push_toast(
-                                                &toast,
-                                                ToastKind::Error,
-                                                format!(
-                                                    "{}: {}",
-                                                    submit_failed_text.clone(),
-                                                    response.status()
-                                                ),
-                                                3000,
-                                            );
-                                            is_submitting.set(false);
+                                            // After creating a new paragraph, reset the form for a clean slate
+                                            paragraphs_signal.set(String::new());
+                                            choices_signal.set(Vec::new());
+                                            // Clear reducer list as well
+                                            let dispatch = dispatch_choice.clone();
+                                            (dispatch.clone())(CAct::SetList(Vec::new()));
+
+                                            // Reset selected chapter so that user explicitly selects again
+                                            selected_chapter.set(String::new());
                                         }
+
+                                        push_toast(
+                                            &toast,
+                                            ToastKind::Success,
+                                            submit_success_text.clone(),
+                                            3000,
+                                        );
+                                        is_submitting.set(false);
                                     }
-                                    Err(e) => {
+                                    Err(error) => {
                                         push_toast(
                                             &toast,
                                             ToastKind::Error,
-                                            format!("{}: {}", submit_failed_text.clone(), e),
+                                            format!("{}: {}", submit_failed_text, error),
                                             3000,
                                         );
                                         is_submitting.set(false);

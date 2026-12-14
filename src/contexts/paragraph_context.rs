@@ -176,45 +176,12 @@ pub fn ParagraphProvider(props: ParagraphProviderProps) -> Element {
                 let paragraphs_url = format!("{}{}", base_api_url(), PARAGRAPHS);
                 let client = reqwest::Client::new();
 
-                match client.get(&paragraphs_url).send().await {
-                    Ok(response) => {
-                        let status = response.status();
-                        if status.is_success() {
-                            match response.json::<ParagraphData>().await {
-                                Ok(data) => {
-                                    state.write().set_paragraphs(data.items);
-                                }
-                                Err(error) => {
-                                    tracing::error!(
-                                        base_api_url = %base_api_url(),
-                                        endpoint = %PARAGRAPHS,
-                                        url = %paragraphs_url,
-                                        status = %status,
-                                        error = %error,
-                                        "Failed to parse paragraphs json"
-                                    );
-                                }
-                            }
-                        } else {
-                            tracing::error!(
-                                base_api_url = %base_api_url(),
-                                endpoint = %PARAGRAPHS,
-                                url = %paragraphs_url,
-                                status = %status,
-                                error = "non-success status",
-                                "Paragraphs request returned non-success status"
-                            );
-                        }
-                    }
+                match crate::services::api::get_all_records::<Paragraph>(&client, &paragraphs_url)
+                    .await
+                {
+                    Ok(paragraphs) => state.write().set_paragraphs(paragraphs),
                     Err(error) => {
-                        tracing::error!(
-                            base_api_url = %base_api_url(),
-                            endpoint = %PARAGRAPHS,
-                            url = %paragraphs_url,
-                            status = "request_send_failed",
-                            error = %error,
-                            "Paragraphs request failed"
-                        );
+                        tracing::error!(url = %paragraphs_url, %error, "Could not load paragraphs")
                     }
                 }
             }

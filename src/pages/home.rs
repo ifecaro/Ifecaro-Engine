@@ -1,3 +1,5 @@
+#[cfg(target_arch = "wasm32")]
+use crate::constants::config::session_key;
 use crate::{contexts::language_context::LanguageState, enums::route::Route};
 use dioxus::prelude::*;
 use dioxus_i18n::t;
@@ -12,7 +14,7 @@ use web_sys::window;
 fn preferred_language(default_lang: String) -> String {
     if let Some(win) = window() {
         if let Ok(Some(storage)) = win.session_storage() {
-            if let Ok(Some(lang)) = storage.get_item("ifecaro_language") {
+            if let Ok(Some(lang)) = storage.get_item(&session_key("language")) {
                 if !lang.is_empty() {
                     return crate::i18n::canonical_language(lang);
                 }
@@ -50,7 +52,7 @@ pub fn Home() -> Element {
         #[cfg(target_arch = "wasm32")]
         if let Some(win) = window() {
             if let Ok(Some(storage)) = win.session_storage() {
-                let _ = storage.set_item("ifecaro_language", &lang);
+                let _ = storage.set_item(&session_key("language"), &lang);
             }
         }
 

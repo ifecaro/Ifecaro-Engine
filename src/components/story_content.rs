@@ -191,7 +191,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
 
     // Use current paragraph ID signal passed from props
     let current_paragraph_id_signal = props.current_paragraph_id.clone();
-    let disabled_state_loaded = use_signal(|| false);
+    let disabled_for = use_signal(String::new);
     let language_state = use_context::<Signal<LanguageState>>();
     // Current interface language
     let current_language = language_state.read().current_language.clone();
@@ -263,7 +263,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
         let mut disabled_by_countdown = disabled_by_countdown.clone();
         let current_paragraph_id_signal = current_paragraph_id_signal.clone();
         let mut story_ctx = story_ctx.clone();
-        let mut disabled_state_loaded = disabled_state_loaded.clone();
+        let mut disabled_for = disabled_for;
         use_effect(move || {
             let paragraph_id = current_paragraph_id_signal.read().clone();
             if paragraph_id.is_empty() {
@@ -271,7 +271,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
             }
 
             // Skip if disabled state already loaded for this paragraph
-            if *disabled_state_loaded.read() {
+            if *disabled_for.read() == paragraph_id {
                 return;
             }
 
@@ -281,11 +281,13 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                 return;
             }
 
-            let paragraph_id_for_async = paragraph_id.clone();
-            spawn_local(async move {
-                if let Ok(js_value) =
-                    get_disabled_choices_from_indexeddb(&paragraph_id_for_async).await
-                {
+            // Cancel the reader's task on unmount. While mounted, a slow
+            // lookup must not publish the previous paragraph's disabled mask.
+            spawn(async move {
+                if let Ok(js_value) = get_disabled_choices_from_indexeddb(&paragraph_id).await {
+                    if *current_paragraph_id_signal.peek() != paragraph_id {
+                        return;
+                    }
                     let disabled_indices: Vec<usize> =
                         if let Ok(array) = js_value.dyn_into::<js_sys::Array>() {
                             array
@@ -296,11 +298,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                             Vec::new()
                         };
 
-                    // Always apply disabled state from IndexedDB (use try_read to avoid ValueDroppedError)
-                    let mut current_disabled = disabled_by_countdown
-                        .try_read()
-                        .map(|v| v.clone())
-                        .unwrap_or_default();
+                    let mut current_disabled = vec![false; disabled_by_countdown.peek().len()];
                     for &index in &disabled_indices {
                         if index < current_disabled.len() {
                             current_disabled[index] = true;
@@ -353,7 +351,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                     }
 
                     // Mark that disabled state has completed loading (do this after all mutations to guarantee correct state)
-                    disabled_state_loaded.set(true);
+                    disabled_for.set(paragraph_id);
                 }
             });
         });
@@ -1005,6 +1003,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                             // Use pre-read values to avoid scope issues
                             let animation_play_state = if countdown_paused { "paused" } else { "running" };
                             let current_paragraph_id_clone = current_paragraph_id_signal.read().clone();
+                            let disabled_state_loaded = *disabled_for.read() == current_paragraph_id_clone;
                             let story_ctx_clone = story_ctx.clone();
                             rsx! {
                                 li {
@@ -1021,7 +1020,7 @@ pub fn StoryContent(props: StoryContentProps) -> Element {
                                     }},
                                     onclick: on_click,
                                     span { class: "mr-2", {caption.as_ref()} }
-                                    { ( *disabled_state_loaded.read() && countdown > 0 && !disabled_by_countdown.try_read()
+                                    { ( disabled_state_loaded && countdown > 0 && !disabled_by_countdown.try_read()
                                         .map(|guard| guard.get(index).copied().unwrap_or(false))
                                         .unwrap_or(false)
                                         && is_enabled).then(|| rsx! {

@@ -1,6 +1,8 @@
 use crate::components::dropdown::Dropdown;
 use crate::components::language_selector::{display_language, Language, AVAILABLE_LANGUAGES};
 use crate::components::settings::Settings;
+#[cfg(target_arch = "wasm32")]
+use crate::constants::config::session_key;
 use crate::contexts::language_context::LanguageState;
 use crate::enums::route::Route;
 use crate::enums::style::NavbarStyle;
@@ -268,7 +270,7 @@ pub fn Navbar(closure_signal: Signal<Option<Closure<dyn FnMut(Event)>>>) -> Elem
                             #[cfg(target_arch = "wasm32")]
                             if let Some(win) = window() {
                                 if let Ok(Some(storage)) = win.session_storage() {
-                                    let _ = storage.set_item("ifecaro_language", &lang_code);
+                                    let _ = storage.set_item(&session_key("language"), &lang_code);
                                 }
                             }
 

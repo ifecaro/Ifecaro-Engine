@@ -3,18 +3,16 @@ use crate::contexts::language_context::LanguageState;
 use crate::contexts::settings_context::use_settings_context;
 use crate::enums::route::Route;
 use crate::enums::style::NavbarStyle;
-#[cfg(target_arch = "wasm32")]
-use crate::services::indexeddb::clear_all_disabled_choices_from_indexeddb;
-use crate::services::indexeddb::clear_choices_and_random_choices;
+use crate::services::indexeddb::clear_story_choices;
 #[cfg(target_arch = "wasm32")]
 use crate::services::indexeddb::set_setting_to_indexeddb;
 use crate::utils::theme::{apply_theme_class, ThemeMode};
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 use dioxus_toastr::use_toast;
-use wasm_bindgen_futures::spawn_local;
-#[cfg(target_arch = "wasm32")]
-use web_sys::window;
+
+#[derive(Clone, Copy)]
+pub(crate) struct DebugMode(pub bool);
 
 const MENU_ITEM: &str = "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text";
 
@@ -32,6 +30,7 @@ pub fn Settings(props: SettingsProps) -> Element {
     let menu_visible = step.map_or(*is_open.read(), TourStep::opens_settings);
     let navigator = use_navigator();
     let toast = use_toast();
+    let mut clearing = use_signal(|| false);
     let language_state = use_context::<Signal<LanguageState>>();
     let current_lang = language_state.read().current_language.clone();
     let settings_context = use_settings_context();
@@ -68,22 +67,7 @@ pub fn Settings(props: SettingsProps) -> Element {
 
     let reader_mode_status = if reader_mode { t!("on") } else { t!("off") };
 
-    // debugmode detection initial mount
-    #[cfg(target_arch = "wasm32")]
-    let debugmode_signal = use_signal(|| {
-        let raw = window()
-            .expect("no global `window` exists")
-            .location()
-            .search()
-            .unwrap_or_default();
-        raw.split('?').nth(1).unwrap_or("").split('&').any(|pair| {
-            let mut iter = pair.split('=');
-            iter.next() == Some("debugmode") && iter.next() == Some("true")
-        })
-    });
-    #[cfg(not(target_arch = "wasm32"))]
-    let debugmode_signal = use_signal(|| false);
-    let show_clear = cfg!(debug_assertions) || *debugmode_signal.read();
+    let show_clear = use_context::<DebugMode>().0;
     let theme_layout_class = if *props.is_desktop.read() {
         "grid grid-cols-2 gap-2"
     } else {
@@ -295,16 +279,22 @@ pub fn Settings(props: SettingsProps) -> Element {
                         }
                         button {
                             class: "w-full text-left px-4 py-2 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 font-medium pen-texture-text",
+                            disabled: *clearing.read(),
                             onclick: move |_| {
-                                spawn_local(async move {
-                                    let _ = clear_choices_and_random_choices().await;
-                                    #[cfg(target_arch = "wasm32")]
-                                    {
-                                        let _ = clear_all_disabled_choices_from_indexeddb().await;
+                                let toast = toast.clone();
+                                clearing.set(true);
+                                spawn(async move {
+                                    match clear_story_choices().await {
+                                        Ok(()) => {
+                                            toast.success("Choices cleared successfully.");
+                                            is_open.set(false);
+                                        }
+                                        Err(_) => {
+                                            toast.error("Could not clear choices. Please try again.");
+                                        }
                                     }
+                                    clearing.set(false);
                                 });
-                                toast.success("Choices cleared successfully.");
-                                is_open.set(false);
                             },
                             "{t!(\"clear_all_story_choices\")}"
                         }

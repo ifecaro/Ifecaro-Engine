@@ -6,6 +6,7 @@ use crate::contexts::settings_context::use_settings_context;
 use crate::contexts::story_context::use_story_context;
 use crate::contexts::story_merged_context::StoryMergedContext;
 use crate::models::impacts::{CharacterStateSnapshot, Impact};
+use crate::services::api::{get_all_records, ApiError};
 use crate::services::indexeddb::get_choice_from_indexeddb;
 use crate::services::indexeddb::get_settings_from_indexeddb;
 use crate::services::indexeddb::set_setting_to_indexeddb;
@@ -33,19 +34,6 @@ use wasm_bindgen::closure::Closure;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::spawn_local;
-
-#[derive(Deserialize, Clone, Debug)]
-#[allow(dead_code)]
-struct Data {
-    items: Vec<Paragraph>,
-    page: i32,
-    #[serde(rename = "perPage")]
-    per_page: i32,
-    #[serde(rename = "totalItems")]
-    total_items: i32,
-    #[serde(rename = "totalPages")]
-    total_pages: i32,
-}
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
 #[allow(dead_code)]
@@ -184,18 +172,7 @@ pub struct StoryProps {
     pub lang: String,
 }
 
-#[derive(Deserialize, Clone, Debug)]
-struct ChapterTitle {
-    lang: String,
-    title: String,
-}
-
-#[derive(Clone, Debug)]
-pub struct Chapter {
-    id: String,
-    titles: Vec<ChapterTitle>,
-    order: i32,
-}
+pub use crate::contexts::chapter_context::Chapter;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LoadState {
@@ -252,35 +229,11 @@ fn resolve_api_url(path: &str) -> String {
     join_url(base, path)
 }
 
-fn strip_utf8_bom(text: &str) -> &str {
-    text.strip_prefix('\u{feff}').unwrap_or(text)
-}
-
-fn body_preview(text: &str) -> String {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return "<empty body>".to_string();
+fn failed_load_state(error: &ApiError) -> LoadState {
+    match error {
+        ApiError::ParseError(_) => LoadState::ParseFailed,
+        _ => LoadState::RequestFailed,
     }
-
-    let preview: String = trimmed.chars().take(180).collect();
-    preview.replace('\n', "\\n")
-}
-
-fn build_parse_error_message(
-    error: &serde_json::Error,
-    status: reqwest::StatusCode,
-    content_type: Option<&str>,
-    body_text: &str,
-    url: &str,
-) -> String {
-    format!(
-        "{} | status={} | content_type={} | body_preview={} | url={}",
-        error,
-        status,
-        content_type.unwrap_or("<missing>"),
-        body_preview(body_text),
-        url,
-    )
 }
 
 #[derive(Clone, Debug)]
@@ -461,6 +414,12 @@ pub fn Story(props: StoryProps) -> Element {
     let show_chapter_title = use_signal(|| true);
     let mut paragraphs_load_state = use_signal(|| LoadState::NotRequested);
     let mut chapters_load_state = use_signal(|| LoadState::NotRequested);
+    // Branch selection and history depend on both collections. A failed
+    // chapter request must not leave the first paragraph playable.
+    let story_ready = use_memo(move || {
+        *paragraphs_load_state.read() == LoadState::Loaded
+            && *chapters_load_state.read() == LoadState::Loaded
+    });
     let mut api_debug_state = use_signal(ApiRequestDebugState::default);
     let _settings_context = settings_context.clone();
     let _selected_targets: Vec<String> = Vec::new();
@@ -481,7 +440,7 @@ pub fn Story(props: StoryProps) -> Element {
             }
             fetch_initialized.set(true);
             let toast = toast.clone();
-            spawn_local(async move {
+            spawn(async move {
                 if let Ok(mut debug) = api_debug_state.try_write() {
                     debug.settings = LoadState::Loading;
                     debug.last_step = "讀取 IndexedDB 設定".to_string();
@@ -574,145 +533,56 @@ pub fn Story(props: StoryProps) -> Element {
                 paragraphs_load_state.set(LoadState::Loading);
                 let paragraphs_url = resolve_api_url(PARAGRAPHS);
                 let client = reqwest::Client::new();
-                match client.get(&paragraphs_url).send().await {
-                    Ok(response) => {
-                        let status = response.status();
-                        let content_type = response
-                            .headers()
-                            .get(reqwest::header::CONTENT_TYPE)
-                            .and_then(|v| v.to_str().ok())
-                            .map(|v| v.to_string());
-                        if status.is_success() {
-                            match response.text().await {
-                                Ok(text) => {
-                                    let cleaned_text = strip_utf8_bom(&text);
-                                    match serde_json::from_str::<Data>(cleaned_text) {
-                                        Ok(data) => {
-                                            let target_id = "storystartpoint";
-                                            let skip_setting = settings_context
-                                                .read()
-                                                .settings
-                                                .get("settings_done")
-                                                .map(|v| v == "true")
-                                                .unwrap_or(false);
-                                            let first_paragraph = if skip_setting {
-                                                data.items
-                                                    .iter()
-                                                    .find(|p| p.id.trim() == target_id)
-                                                    .or_else(|| data.items.first())
-                                            } else {
-                                                data.items.first()
-                                            };
-                                            if let Some(first_paragraph) = first_paragraph {
-                                                let has_history = !story_context
-                                                    .read()
-                                                    .choice_ids
-                                                    .read()
-                                                    .is_empty();
-                                                if !has_history {
-                                                    if let Ok(mut ctx) = story_context.try_write() {
-                                                        ctx.target_paragraph_id =
-                                                            Some(first_paragraph.id.clone());
-                                                    }
-                                                    if let Ok(mut expanded) =
-                                                        _expanded_paragraphs.try_write()
-                                                    {
-                                                        *expanded = vec![first_paragraph.clone()];
-                                                    }
-                                                }
-                                            }
-                                            if let Ok(mut paragraph_guard) =
-                                                _paragraph_data.try_write()
-                                            {
-                                                *paragraph_guard = data.items.clone();
-                                            }
-                                            if let Ok(mut ctx) = story_context.try_write() {
-                                                if let Ok(mut paragraphs) =
-                                                    ctx.paragraphs.try_write()
-                                                {
-                                                    *paragraphs = data.items.clone();
-                                                }
-                                            }
-                                            paragraphs_load_state.set(LoadState::Loaded);
-                                            if let Ok(mut debug) = api_debug_state.try_write() {
-                                                debug.paragraphs = LoadState::Loaded;
-                                                debug.last_step = "段落資料請求成功".to_string();
-                                            }
-                                        }
-                                        Err(error) => {
-                                            tracing::error!(
-                                                base_api_url = %base_api_url(),
-                                                endpoint = %PARAGRAPHS,
-                                                url = %paragraphs_url,
-                                                status = %status,
-                                                error = %error,
-                                                "Failed to parse paragraphs response"
-                                            );
-                                            paragraphs_load_state.set(LoadState::ParseFailed);
-                                            let parse_error = build_parse_error_message(
-                                                &error,
-                                                status,
-                                                content_type.as_deref(),
-                                                cleaned_text,
-                                                &paragraphs_url,
-                                            );
-                                            if let Ok(mut debug) = api_debug_state.try_write() {
-                                                debug.paragraphs = LoadState::ParseFailed;
-                                                debug.last_step = "段落資料解析失敗".to_string();
-                                                debug.last_error = Some(parse_error);
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(error) => {
-                                    tracing::error!(
-                                        base_api_url = %base_api_url(),
-                                        endpoint = %PARAGRAPHS,
-                                        url = %paragraphs_url,
-                                        status = %status,
-                                        error = %error,
-                                        "Failed to read paragraphs response body"
-                                    );
-                                    paragraphs_load_state.set(LoadState::ParseFailed);
-                                    if let Ok(mut debug) = api_debug_state.try_write() {
-                                        debug.paragraphs = LoadState::ParseFailed;
-                                        debug.last_step = "段落回應讀取失敗".to_string();
-                                        debug.last_error = Some(error.to_string());
-                                    }
-                                }
-                            }
+                match get_all_records::<Paragraph>(&client, &paragraphs_url).await {
+                    Ok(paragraphs) => {
+                        let target_id = "storystartpoint";
+                        let skip_setting = settings_context
+                            .read()
+                            .settings
+                            .get("settings_done")
+                            .map(|v| v == "true")
+                            .unwrap_or(false);
+                        let first_paragraph = if skip_setting {
+                            paragraphs
+                                .iter()
+                                .find(|p| p.id.trim() == target_id)
+                                .or_else(|| paragraphs.first())
                         } else {
-                            tracing::error!(
-                                base_api_url = %base_api_url(),
-                                endpoint = %PARAGRAPHS,
-                                url = %paragraphs_url,
-                                status = %status,
-                                error = "non-success status",
-                                "Paragraphs request returned non-success status"
-                            );
-                            paragraphs_load_state.set(LoadState::RequestFailed);
-                            if let Ok(mut debug) = api_debug_state.try_write() {
-                                debug.paragraphs = LoadState::RequestFailed;
-                                debug.last_step = "段落請求回傳非成功狀態".to_string();
-                                debug.last_error =
-                                    Some(format!("HTTP {} | url={}", status, paragraphs_url));
+                            paragraphs.first()
+                        };
+                        if let Some(first_paragraph) = first_paragraph {
+                            let has_history = !story_context.read().choice_ids.read().is_empty();
+                            if !has_history {
+                                if let Ok(mut ctx) = story_context.try_write() {
+                                    ctx.target_paragraph_id = Some(first_paragraph.id.clone());
+                                }
+                                if let Ok(mut expanded) = _expanded_paragraphs.try_write() {
+                                    *expanded = vec![first_paragraph.clone()];
+                                }
                             }
+                        }
+                        if let Ok(mut paragraph_guard) = _paragraph_data.try_write() {
+                            *paragraph_guard = paragraphs.clone();
+                        }
+                        if let Ok(mut ctx) = story_context.try_write() {
+                            if let Ok(mut loaded) = ctx.paragraphs.try_write() {
+                                *loaded = paragraphs;
+                            }
+                        }
+                        paragraphs_load_state.set(LoadState::Loaded);
+                        if let Ok(mut debug) = api_debug_state.try_write() {
+                            debug.paragraphs = LoadState::Loaded;
+                            debug.last_step = "段落資料請求成功".to_string();
                         }
                     }
                     Err(error) => {
-                        tracing::error!(
-                            base_api_url = %base_api_url(),
-                            endpoint = %PARAGRAPHS,
-                            url = %paragraphs_url,
-                            status = "request_send_failed",
-                            error = %error,
-                            "Paragraphs request failed"
-                        );
-                        paragraphs_load_state.set(LoadState::RequestFailed);
+                        tracing::error!(url = %paragraphs_url, %error, "Could not load paragraphs");
+                        let state = failed_load_state(&error);
+                        paragraphs_load_state.set(state);
                         if let Ok(mut debug) = api_debug_state.try_write() {
-                            debug.paragraphs = LoadState::RequestFailed;
-                            debug.last_step = "段落請求發送失敗".to_string();
-                            debug.last_error = Some(format!("{} | url={}", error, paragraphs_url));
+                            debug.paragraphs = state;
+                            debug.last_step = "段落資料載入失敗".to_string();
+                            debug.last_error = Some(format!("{error} | url={paragraphs_url}"));
                         }
                     }
                 }
@@ -731,7 +601,7 @@ pub fn Story(props: StoryProps) -> Element {
             if *chapters_loaded.peek() {
                 return;
             }
-            spawn_local(async move {
+            spawn(async move {
                 if let Ok(mut debug) = api_debug_state.try_write() {
                     debug.chapters = LoadState::Loading;
                     debug.last_step = "請求章節資料".to_string();
@@ -741,161 +611,24 @@ pub fn Story(props: StoryProps) -> Element {
 
                 let chapters_url = resolve_api_url(CHAPTERS);
                 let client = reqwest::Client::new();
-                match client.get(&chapters_url).send().await {
-                    Ok(response) => {
-                        let status = response.status();
-                        let content_type = response
-                            .headers()
-                            .get(reqwest::header::CONTENT_TYPE)
-                            .and_then(|v| v.to_str().ok())
-                            .map(|v| v.to_string());
-                        if status.is_success() {
-                            match response.text().await {
-                                Ok(text) => {
-                                    let cleaned_text = strip_utf8_bom(&text);
-                                    match serde_json::from_str::<serde_json::Value>(cleaned_text) {
-                                        Ok(json) => {
-                                            if let Some(items) =
-                                                json.get("items").and_then(|i| i.as_array())
-                                            {
-                                                let mut result = Vec::new();
-                                                for item in items {
-                                                    let id = item
-                                                        .get("id")
-                                                        .and_then(|v| v.as_str())
-                                                        .unwrap_or("")
-                                                        .to_string();
-                                                    let order = item
-                                                        .get("order")
-                                                        .and_then(|v| v.as_i64())
-                                                        .unwrap_or(0)
-                                                        as i32;
-                                                    let titles = item
-                                                        .get("titles")
-                                                        .and_then(|v| v.as_array())
-                                                        .map(|arr| {
-                                                            arr.iter()
-                                                                .filter_map(|title_obj| {
-                                                                    let lang = title_obj
-                                                                        .get("lang")
-                                                                        .and_then(|v| v.as_str())
-                                                                        .unwrap_or("")
-                                                                        .to_string();
-                                                                    let title = title_obj
-                                                                        .get("title")
-                                                                        .and_then(|v| v.as_str())
-                                                                        .unwrap_or("")
-                                                                        .to_string();
-                                                                    if !lang.is_empty()
-                                                                        && !title.is_empty()
-                                                                    {
-                                                                        Some(ChapterTitle {
-                                                                            lang,
-                                                                            title,
-                                                                        })
-                                                                    } else {
-                                                                        None
-                                                                    }
-                                                                })
-                                                                .collect::<Vec<_>>()
-                                                        })
-                                                        .unwrap_or_default();
-                                                    result.push(Chapter { id, titles, order });
-                                                }
-
-                                                if let Ok(mut ctx) = story_context.try_write() {
-                                                    if let Ok(mut chapters) =
-                                                        ctx.chapters.try_write()
-                                                    {
-                                                        *chapters = result;
-                                                    }
-                                                }
-                                                if let Ok(mut loaded) = chapters_loaded.try_write()
-                                                {
-                                                    *loaded = true;
-                                                }
-                                                chapters_load_state.set(LoadState::Loaded);
-                                                if let Ok(mut debug) = api_debug_state.try_write() {
-                                                    debug.chapters = LoadState::Loaded;
-                                                    debug.last_step =
-                                                        "章節資料請求成功".to_string();
-                                                }
-                                            }
-                                        }
-                                        Err(error) => {
-                                            tracing::error!(
-                                                base_api_url = %base_api_url(),
-                                                endpoint = %CHAPTERS,
-                                                url = %chapters_url,
-                                                status = %status,
-                                                error = %error,
-                                                "Failed to parse chapters response"
-                                            );
-                                            chapters_load_state.set(LoadState::ParseFailed);
-                                            let parse_error = build_parse_error_message(
-                                                &error,
-                                                status,
-                                                content_type.as_deref(),
-                                                cleaned_text,
-                                                &chapters_url,
-                                            );
-                                            if let Ok(mut debug) = api_debug_state.try_write() {
-                                                debug.chapters = LoadState::ParseFailed;
-                                                debug.last_step = "章節資料解析失敗".to_string();
-                                                debug.last_error = Some(parse_error);
-                                            }
-                                        }
-                                    }
-                                }
-                                Err(error) => {
-                                    tracing::error!(
-                                        base_api_url = %base_api_url(),
-                                        endpoint = %CHAPTERS,
-                                        url = %chapters_url,
-                                        status = %status,
-                                        error = %error,
-                                        "Failed to read chapters response body"
-                                    );
-                                    chapters_load_state.set(LoadState::ParseFailed);
-                                    if let Ok(mut debug) = api_debug_state.try_write() {
-                                        debug.chapters = LoadState::ParseFailed;
-                                        debug.last_step = "章節回應讀取失敗".to_string();
-                                        debug.last_error = Some(error.to_string());
-                                    }
-                                }
-                            }
-                        } else {
-                            tracing::error!(
-                                base_api_url = %base_api_url(),
-                                endpoint = %CHAPTERS,
-                                url = %chapters_url,
-                                status = %status,
-                                error = "non-success status",
-                                "Chapters request returned non-success status"
-                            );
-                            chapters_load_state.set(LoadState::RequestFailed);
-                            if let Ok(mut debug) = api_debug_state.try_write() {
-                                debug.chapters = LoadState::RequestFailed;
-                                debug.last_step = "章節請求回傳非成功狀態".to_string();
-                                debug.last_error =
-                                    Some(format!("HTTP {} | url={}", status, chapters_url));
-                            }
+                match get_all_records::<Chapter>(&client, &chapters_url).await {
+                    Ok(chapters) => {
+                        story_context.write().chapters.set(chapters);
+                        chapters_loaded.set(true);
+                        chapters_load_state.set(LoadState::Loaded);
+                        if let Ok(mut debug) = api_debug_state.try_write() {
+                            debug.chapters = LoadState::Loaded;
+                            debug.last_step = "章節資料請求成功".to_string();
                         }
                     }
                     Err(error) => {
-                        tracing::error!(
-                            base_api_url = %base_api_url(),
-                            endpoint = %CHAPTERS,
-                            url = %chapters_url,
-                            status = "request_send_failed",
-                            error = %error,
-                            "Chapters request failed"
-                        );
-                        chapters_load_state.set(LoadState::RequestFailed);
+                        tracing::error!(url = %chapters_url, %error, "Could not load chapters");
+                        let state = failed_load_state(&error);
+                        chapters_load_state.set(state);
                         if let Ok(mut debug) = api_debug_state.try_write() {
-                            debug.chapters = LoadState::RequestFailed;
-                            debug.last_step = "章節請求發送失敗".to_string();
-                            debug.last_error = Some(format!("{} | url={}", error, chapters_url));
+                            debug.chapters = state;
+                            debug.last_step = "章節資料載入失敗".to_string();
+                            debug.last_error = Some(format!("{error} | url={chapters_url}"));
                         }
                     }
                 }
@@ -918,6 +651,9 @@ pub fn Story(props: StoryProps) -> Element {
         let last_target_id = Rc::new(RefCell::new(String::new()));
         let _last_target_id = last_target_id.clone();
         use_effect(move || {
+            if !story_ready() {
+                return;
+            }
             // 取 expanded_paragraphs 的最後一個段落
             let expanded_vec = _expanded_paragraphs.read().clone();
             let paragraph = expanded_vec.last();
@@ -1010,6 +746,9 @@ pub fn Story(props: StoryProps) -> Element {
         let state = state.clone();
         let last_expansion_id = Rc::new(RefCell::new(String::new()));
         use_effect(move || {
+            if !story_ready() {
+                return;
+            }
             let target_id = story_context.read().target_paragraph_id.clone();
             if target_id.is_none() {
                 return;
@@ -1328,7 +1067,7 @@ pub fn Story(props: StoryProps) -> Element {
         // Capture context signal once (hook call allowed here)
         let story_ctx_signal = use_story_context();
         use_effect(move || {
-            if *choice_ids_initialized.peek() {
+            if *chapters_load_state.read() != LoadState::Loaded || *choice_ids_initialized.peek() {
                 return;
             }
             let chapters = story_ctx_signal.read().chapters.read().clone();
@@ -1337,7 +1076,7 @@ pub fn Story(props: StoryProps) -> Element {
             }
             choice_ids_initialized.set(true);
             let mut story_context = story_ctx_signal.clone();
-            spawn_local(async move {
+            spawn(async move {
                 let mut all_ids = Vec::new();
                 let mut chapters_sorted = chapters.clone();
                 chapters_sorted.sort_by_key(|c| c.order);
@@ -2085,20 +1824,21 @@ pub fn Story(props: StoryProps) -> Element {
                 class: "story-load-error",
                 "資料載入失敗，請重試"
             }
-        }
-        StoryContent {
-            paragraph: story_merged_context.read().merged_paragraph.clone(),
-            choices: current_choices.read().clone(),
-            enabled_choices: enabled_choices.read().clone(),
-            on_choice_click: on_choice_click.clone(),
-            on_toggle_reader_mode: EventHandler::new(|_| {}), // Empty handler since we moved it to navbar
-            countdowns: countdowns.clone(),
-            max_times: max_times.clone(),
-            progress_started: progress_started.clone(),
-            disabled_by_countdown: disabled_by_countdown.clone(),
-            reader_mode: reader_mode,
-            chapter_title: chapter_title,
-            current_paragraph_id: current_paragraph_id,
+        } else if story_ready() {
+            StoryContent {
+                paragraph: story_merged_context.read().merged_paragraph.clone(),
+                choices: current_choices.read().clone(),
+                enabled_choices: enabled_choices.read().clone(),
+                on_choice_click: on_choice_click.clone(),
+                on_toggle_reader_mode: EventHandler::new(|_| {}), // Empty handler since we moved it to navbar
+                countdowns: countdowns.clone(),
+                max_times: max_times.clone(),
+                progress_started: progress_started.clone(),
+                disabled_by_countdown: disabled_by_countdown.clone(),
+                reader_mode: reader_mode,
+                chapter_title: chapter_title,
+                current_paragraph_id: current_paragraph_id,
+            }
         }
     }
 }

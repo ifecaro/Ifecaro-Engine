@@ -88,6 +88,7 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
         page.goto(origin + "/en-US" if mode == "stripped" else base + "/en-US")
         page.get_by_text("已停止連線", exact=False).wait_for()
         assert not calls and not invalid, (calls, invalid)
+        assert not page.evaluate("() => indexedDB.databases()")
         page.close()
         return
 
@@ -107,6 +108,9 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
     page.add_init_script("sessionStorage.setItem('ifecaro_staging_prefix', 'true')")
     page.goto(base + "/")
     check(False)
+    databases = page.evaluate("() => indexedDB.databases()")
+    expected = "ifecaro-staging" if env == "staging" else "ifecaro"
+    assert [db["name"] for db in databases] == [expected], databases
     assert "ENV=" not in page.locator("body").inner_text()
     for path in ("/en-US", "/en-US/dashboard"):
         calls.clear()
@@ -118,11 +122,35 @@ def exercise(browser, dist, env, mount, host="ifecaro.com", mode="normal"):
         page.reload()
         check(path.endswith("dashboard"))
         assert urlsplit(page.url).path == mount + path, page.url
+    # Hold a write transaction while the story enqueues a disabled-choice read.
+    # Release it only after the router has unmounted the reader.
+    page.evaluate("""async name => {
+        const db = await new Promise(resolve => {
+            const req = indexedDB.open(name);
+            req.onsuccess = () => resolve(req.result);
+        });
+        const get = IDBObjectStore.prototype.get;
+        IDBObjectStore.prototype.get = function(key) {
+            if (this.name === 'disabled_choices' && this.transaction.mode === 'readonly')
+                window.readerQueued = true;
+            return get.call(this, key);
+        };
+        window.releaseReader = () => { window.done = true; IDBObjectStore.prototype.get = get; };
+        const tx = db.transaction('disabled_choices', 'readwrite');
+        const store = tx.objectStore('disabled_choices');
+        const keepAlive = () => {
+            if (!window.done) store.count().onsuccess = keepAlive;
+        };
+        keepAlive();
+        tx.oncomplete = () => db.close();
+    }""", expected)
     page.locator("#app-navbar a").first.evaluate("a => a.click()")
     page.wait_for_url(re.compile(re.escape(base) + r"/en-US(\?|$)"))
+    page.wait_for_function("() => window.readerQueued")
     calls.clear()
     page.locator("#app-navbar a").nth(1).evaluate("a => a.click()")
     page.wait_for_url(re.compile(re.escape(base) + r"/en-US/dashboard"))
+    page.evaluate("window.releaseReader()")
     if not {"characters", "relationships"} <= {name for _, name in calls}:
         page.wait_for_timeout(500)
     assert {"characters", "relationships"} <= {name for _, name in calls}, calls
@@ -151,7 +179,9 @@ if __name__ == "__main__":
     source, env = sys.argv[1:]
     assert env in ("staging", "production")
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=shutil.which("chromium"))
+        browser = playwright.chromium.launch(
+            executable_path=shutil.which("google-chrome") or shutil.which("chromium")
+        )
         cases = [("", "ifecaro.com", "normal")] if env == "production" else [
             ("/staging", "ifecaro.com", mode)
             for mode in ("normal", "missing", "duplicate", "conflict", "stripped")
