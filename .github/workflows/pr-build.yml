@@ -63,7 +63,6 @@ jobs:
     env:
       PR_SHA: ${{ github.event.pull_request.head.sha }}
       PR_TAG: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}-staging
-      STAGING_API_URL: ${{ vars.STAGING_API_URL }}
     steps:
       # Use the exact commit the deploy script will check, not GitHub's test merge.
       - uses: actions/checkout@v4
@@ -73,8 +72,6 @@ jobs:
 
       - name: Prepare staging image metadata
         run: |
-          : "${STAGING_API_URL:?Set STAGING_API_URL in the staging environment}"
-          echo "::add-mask::$STAGING_API_URL"
           version=$(cargo metadata --locked --no-deps --format-version 1 | jq -er '.packages[] | select(.name=="ifecaro") | .version')
           {
             echo "FRONTEND_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/ifecaro-engine"
@@ -103,8 +100,6 @@ jobs:
             BUILD_VERSION=${{ env.BUILD_VERSION }}
             BUILD_TIME=${{ env.BUILD_TIME }}
             VITE_APP_ENV=staging
-            VITE_BASE_API_URL=${{ env.STAGING_API_URL }}
-            VITE_STAGING_API_URL=${{ env.STAGING_API_URL }}
           labels: |
             org.opencontainers.image.revision=${{ env.PR_SHA }}
             org.opencontainers.image.version=${{ env.BUILD_VERSION }}
@@ -125,7 +120,7 @@ jobs:
           trap 'docker rm -f "$container_id" >/dev/null' EXIT
           docker cp "$container_id:/dist" "$RUNNER_TEMP/dist"
           jq -e --arg sha "$PR_SHA" '.git_sha == $sha and .runtime_deployment_config == true' "$RUNNER_TEMP/dist/version.json"
-          grep -raqF -- "$STAGING_API_URL" "$RUNNER_TEMP/dist"
+          grep -Fq -- '<meta name="ifecaro-base-path" content="/staging">' "$RUNNER_TEMP/dist/index.html"
           echo "Verified $image_ref"
 
       - name: Update latest-staging and show the pinned deployment command

@@ -135,42 +135,6 @@ jobs:
         run: |
           echo "build_time=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "${GITHUB_OUTPUT}"
 
-      - name: Set frontend API URLs by environment
-        run: |
-          echo "VITE_STAGING_API_URL=${{ vars.STAGING_API_URL }}" >> "${GITHUB_ENV}"
-          echo "VITE_PRODUCTION_API_URL=${{ vars.PRODUCTION_API_URL }}" >> "${GITHUB_ENV}"
-          if [ "${{ matrix.deploy_env }}" = "production" ]; then
-            echo "VITE_BASE_API_URL=${{ vars.PRODUCTION_API_URL }}" >> "${GITHUB_ENV}"
-          else
-            echo "VITE_BASE_API_URL=${{ vars.STAGING_API_URL }}" >> "${GITHUB_ENV}"
-          fi
-
-      - name: Log masked build-time API URL
-        run: |
-          echo "::add-mask::${VITE_BASE_API_URL}"
-          echo "Resolved build-time VITE_BASE_API_URL=${VITE_BASE_API_URL}"
-
-      - name: Validate frontend API URL variables are configured
-        run: |
-          if [ -z "${VITE_BASE_API_URL}" ]; then
-            echo "VITE_BASE_API_URL is empty. Please set the API URL for the ${{ matrix.deploy_env }} GitHub Environment." >&2
-            exit 1
-          fi
-
-          if [ "${{ matrix.deploy_env }}" = "production" ]; then
-            if [ -z "${VITE_PRODUCTION_API_URL}" ]; then
-              echo "VITE_PRODUCTION_API_URL is empty. Please set PRODUCTION_API_URL in the production GitHub Environment." >&2
-              exit 1
-            fi
-            echo "STAGING_API_URL is optional for production builds; the app falls back to its built-in staging API URL when it is unavailable."
-          else
-            if [ -z "${VITE_STAGING_API_URL}" ]; then
-              echo "VITE_STAGING_API_URL is empty. Please set STAGING_API_URL in the staging GitHub Environment." >&2
-              exit 1
-            fi
-            echo "PRODUCTION_API_URL is optional for staging builds."
-          fi
-
       - name: Set image name
         run: |
           repo_owner="${GITHUB_REPOSITORY_OWNER,,}"
@@ -200,9 +164,6 @@ jobs:
             BUILD_VERSION=${{ steps.version.outputs.version }}
             BUILD_TIME=${{ steps.build_meta.outputs.build_time }}
             VITE_APP_ENV=${{ matrix.app_env }}
-            VITE_BASE_API_URL=${{ env.VITE_BASE_API_URL }}
-            VITE_STAGING_API_URL=${{ env.VITE_STAGING_API_URL }}
-            VITE_PRODUCTION_API_URL=${{ env.VITE_PRODUCTION_API_URL }}
           cache-from: type=gha,scope=ifecaro-frontend-buildx-${{ matrix.deploy_env }}
           cache-to: type=gha,mode=max,scope=ifecaro-frontend-buildx-${{ matrix.deploy_env }}
           labels: |
@@ -213,7 +174,7 @@ jobs:
             ${{ env.FRONTEND_IMAGE }}:${{ matrix.latest_tag }}
             ${{ env.FRONTEND_IMAGE }}:${{ steps.version.outputs.version }}-${{ matrix.version_tag_suffix }}
 
-      - name: Verify VITE_BASE_API_URL value in compiled image artifacts
+      - name: Verify the public mount in the frontend image
         run: |
           image_digest="${{ steps.build_frontend_image.outputs.digest }}"
           if [ -z "${image_digest}" ]; then
@@ -236,12 +197,9 @@ jobs:
           container_id="$(docker create "${image_ref}")"
           docker cp "${container_id}:/dist" "${temp_dir}/dist"
 
-          if ! grep -R -a -F -- "${VITE_BASE_API_URL}" "${temp_dir}/dist" >/dev/null; then
-            echo "Expected VITE_BASE_API_URL value '${VITE_BASE_API_URL}' was not found in compiled artifacts inside ${image_ref}." >&2
-            exit 1
-          fi
-
-          echo "Verified VITE_BASE_API_URL value is present in compiled artifacts inside ${image_ref}."
+          prefix=""
+          if [ "${{ matrix.app_env }}" = staging ]; then prefix=/staging; fi
+          grep -Fq -- "<meta name=\"ifecaro-base-path\" content=\"$prefix\">" "${temp_dir}/dist/index.html"
 
       - name: Verify /dist/version.json exists in built frontend image
         run: |

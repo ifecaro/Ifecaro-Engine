@@ -64,51 +64,12 @@ fn finalize_url_after_navigation(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn current_path_is_staging() -> bool {
-    let path = window()
-        .and_then(|win| win.location().pathname().ok())
-        .unwrap_or_default();
-
-    path == "/staging" || path.starts_with("/staging/")
-}
-
-#[cfg(target_arch = "wasm32")]
-fn restore_staging_prefix_if_missing() {
-    Timeout::new(0, move || {
-        let Some(win) = window() else { return };
-        let location = win.location();
-        let path = location.pathname().unwrap_or_default();
-        if path == "/staging" || path.starts_with("/staging/") {
-            return;
-        }
-
-        let search = location.search().unwrap_or_default();
-        let hash = location.hash().unwrap_or_default();
-        let new_url = format!("/staging{path}{search}{hash}");
-        let _ = win
-            .history()
-            .unwrap()
-            .replace_state_with_url(&JsValue::NULL, "", Some(&new_url));
-    })
-    .forget();
-}
-
-#[cfg(target_arch = "wasm32")]
 fn should_preserve_staging_prefix() -> bool {
-    let Some(win) = window() else { return false };
-
-    if current_path_is_staging() {
-        if let Ok(Some(storage)) = win.session_storage() {
-            let _ = storage.set_item("ifecaro_staging_prefix", "true");
-        }
-        return true;
-    }
-
-    win.session_storage()
+    crate::constants::config::deployment_base_path()
         .ok()
         .flatten()
-        .and_then(|storage| storage.get_item("ifecaro_staging_prefix").ok().flatten())
-        .is_some()
+        .as_deref()
+        == Some("/staging")
 }
 
 #[component]
@@ -143,12 +104,6 @@ pub fn Navbar(closure_signal: Signal<Option<Closure<dyn FnMut(Event)>>>) -> Elem
         }
     });
 
-    #[cfg(target_arch = "wasm32")]
-    use_effect(move || {
-        if should_preserve_staging_prefix() {
-            restore_staging_prefix_if_missing();
-        }
-    });
     let mut state = use_context::<Signal<LanguageState>>();
     let current_lang = state.read().current_language.clone();
     let story_lang = current_lang.clone();
