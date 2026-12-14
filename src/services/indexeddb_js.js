@@ -1,583 +1,189 @@
-const DB_NAME = 'ifecaro';
-const DB_VERSION = 6;
+const DB_VERSION = 7;
 const STORES = ['settings', 'choices', 'disabled_choices', 'random_choices', 'choice_impacts', 'character_states'];
 
-function logIndexedDbError(stage, error) {
-    console.error(`[IndexedDB] ${stage} failed`, {
-        dbName: DB_NAME,
-        dbVersion: DB_VERSION,
-        error,
-    });
+// Rust selects the namespace after validating the deployment and before launching
+// the router. A later navigation must never redirect pending saves to another DB.
+let dbName;
+export function configurePlayerStorage(name) {
+    if (!name || (dbName && name !== dbName)) {
+        throw new Error('Invalid player storage namespace');
+    }
+    dbName = name;
 }
 
 function openDB() {
     return new Promise((resolve, reject) => {
-        const request = indexedDB.open(DB_NAME, DB_VERSION);
-        request.onupgradeneeded = function (event) {
-            const db = event.target.result;
-            STORES.forEach(storeName => {
-                if (!db.objectStoreNames.contains(storeName)) {
-                    db.createObjectStore(storeName);
-                }
-            });
+        if (!dbName) throw new Error('Player storage has not been configured');
+        const request = indexedDB.open(dbName, DB_VERSION);
+        let blocked = false;
+        request.onblocked = () => {
+            blocked = true;
+            reject(new Error('Close older Ifecaro tabs and retry the database upgrade'));
         };
-        request.onsuccess = function (event) {
-            resolve(event.target.result);
+        request.onupgradeneeded = () => {
+            // An IDB open request cannot be cancelled. Do not upgrade later on
+            // behalf of an operation that has already reported failure.
+            if (blocked) {
+                request.transaction.abort();
+                return;
+            }
+            const db = request.result;
+            for (const name of STORES) {
+                if (!db.objectStoreNames.contains(name)) db.createObjectStore(name);
+            }
         };
-        request.onerror = function (event) {
-            console.error("Database error: ", event.target.error);
-            reject(event.target.error);
-        };
-    });
-}
-
-export function setSettingToIndexedDB(key, value) {
-    if (!globalThis.indexedDB) {
-        logIndexedDbError('setSettingToIndexedDB capability check', 'indexedDB is unavailable in this runtime');
-        return;
-    }
-
-    let request;
-    try {
-        request = indexedDB.open('ifecaro', DB_VERSION);
-    } catch (error) {
-        logIndexedDbError('setSettingToIndexedDB open throw', error);
-        return;
-    }
-
-    request.onupgradeneeded = function (event) {
-        const db = event.target.result;
-        if (!db.objectStoreNames.contains('settings')) {
-            db.createObjectStore('settings');
-        }
-        if (!db.objectStoreNames.contains('choices')) {
-            db.createObjectStore('choices');
-        }
-        if (!db.objectStoreNames.contains('disabled_choices')) {
-            db.createObjectStore('disabled_choices');
-        }
-        if (!db.objectStoreNames.contains('random_choices')) {
-            db.createObjectStore('random_choices');
-        }
-        if (!db.objectStoreNames.contains('choice_impacts')) {
-            db.createObjectStore('choice_impacts');
-        }
-        if (!db.objectStoreNames.contains('character_states')) {
-            db.createObjectStore('character_states');
-        }
-    };
-    request.onsuccess = function (event) {
-        const db = event.target.result;
-        let tx;
-        let store;
-        let putReq;
-
-        try {
-            tx = db.transaction('settings', 'readwrite');
-            store = tx.objectStore('settings');
-            putReq = store.put(String(value), key);
-        } catch (error) {
-            logIndexedDbError('setSettingToIndexedDB transaction setup', error);
-            db.close();
-            return;
-        }
-
-        putReq.onsuccess = function () { };
-        putReq.onerror = function (e) {
-            logIndexedDbError('setSettingToIndexedDB put', e?.target?.error || e);
-        };
-        tx.oncomplete = function () {
-            db.close();
-        };
-        tx.onerror = function (e) {
-            logIndexedDbError('setSettingToIndexedDB transaction', e?.target?.error || e);
-        };
-    };
-    request.onerror = function (event) {
-        logIndexedDbError('setSettingToIndexedDB open', event?.target?.error || event);
-    };
-}
-
-export function getSettingsFromIndexedDB(callback) {
-    if (!globalThis.indexedDB) {
-        logIndexedDbError('getSettingsFromIndexedDB capability check', 'indexedDB is unavailable in this runtime');
-        callback({ __indexeddb_error: 'IndexedDB unavailable in this runtime' });
-        return;
-    }
-
-    let request;
-    try {
-        request = indexedDB.open('ifecaro', DB_VERSION);
-    } catch (error) {
-        logIndexedDbError('getSettingsFromIndexedDB open throw', error);
-        callback({ __indexeddb_error: 'IndexedDB open threw an exception' });
-        return;
-    }
-
-    request.onupgradeneeded = function (event) {
-        const db = event.target.result;
-        if (!db.objectStoreNames.contains('settings')) {
-            db.createObjectStore('settings');
-        }
-        if (!db.objectStoreNames.contains('choices')) {
-            db.createObjectStore('choices');
-        }
-        if (!db.objectStoreNames.contains('disabled_choices')) {
-            db.createObjectStore('disabled_choices');
-        }
-        if (!db.objectStoreNames.contains('random_choices')) {
-            db.createObjectStore('random_choices');
-        }
-        if (!db.objectStoreNames.contains('choice_impacts')) {
-            db.createObjectStore('choice_impacts');
-        }
-        if (!db.objectStoreNames.contains('character_states')) {
-            db.createObjectStore('character_states');
-        }
-    };
-    request.onsuccess = function (event) {
-        const db = event.target.result;
-        const tx = db.transaction('settings', 'readonly');
-        const store = tx.objectStore('settings');
-        const allReq = store.getAllKeys();
-        allReq.onsuccess = function () {
-            const keys = allReq.result;
-            const result = {};
-            let count = 0;
-            if (keys.length === 0) {
-                callback(result);
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => {
+            const db = request.result;
+            if (blocked) {
                 db.close();
                 return;
             }
-            keys.forEach(key => {
-                const getReq = store.get(key);
-                getReq.onsuccess = function () {
-                    result[key] = getReq.result;
-                    count++;
-                    if (count === keys.length) {
-                        callback(result);
-                        db.close();
-                    }
-                };
-                getReq.onerror = function (e) {
-                    logIndexedDbError('getSettingsFromIndexedDB get key', e?.target?.error || e);
-                    callback({ __indexeddb_error: 'Failed to read a settings key from IndexedDB' });
-                    db.close();
-                };
-            });
-        };
-        allReq.onerror = function (e) {
-            logIndexedDbError('getSettingsFromIndexedDB getAllKeys', e?.target?.error || e);
-            callback({ __indexeddb_error: 'Failed to enumerate settings keys from IndexedDB' });
-            db.close();
-        };
-        tx.oncomplete = function () {
-        };
-        tx.onerror = function (e) {
-            logIndexedDbError('getSettingsFromIndexedDB transaction', e?.target?.error || e);
-        };
-    };
-    request.onerror = function (event) {
-        logIndexedDbError('getSettingsFromIndexedDB open', event?.target?.error || event);
-        callback({ __indexeddb_error: 'IndexedDB open request failed' });
-    };
-}
-
-// 新版：儲存段落選擇紀錄，所有章節都存在 'choices' object store，key 為 chapterId
-export async function setChoiceToIndexedDB(chapterId, paragraphId) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('choices', 'readwrite');
-        const store = tx.objectStore('choices');
-        const getReq = store.get(chapterId);
-
-        getReq.onsuccess = function () {
-            let arr = getReq.result;
-            if (!Array.isArray(arr)) arr = [];
-            if (!arr.includes(paragraphId)) {
-                arr.push(paragraphId);
-            }
-            const putReq = store.put(arr, chapterId);
-            putReq.onsuccess = () => { };
-            putReq.onerror = (e) => { };
-        };
-        getReq.onerror = function (e) {
-            const putReq = store.put([paragraphId], chapterId);
-            putReq.onsuccess = () => { };
-            putReq.onerror = (e) => { };
-        };
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in setChoiceToIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
+            db.onversionchange = () => db.close();
+            resolve(db);
         };
     });
 }
 
-// 取得段落選擇紀錄，所有章節都存在 'choices' object store，key 為 chapterId
+// Queue requests synchronously and wait for the whole transaction to commit.
+// Closing a connection lets already queued transactions finish.
+async function transact(stores, mode, run) {
+    const db = await openDB();
+    try {
+        return await new Promise((resolve, reject) => {
+            const tx = db.transaction(stores, mode);
+            tx.onabort = () => reject(tx.error || new Error('IndexedDB transaction aborted'));
+            try {
+                const request = run(tx);
+                tx.oncomplete = () => resolve(request?.result);
+            } catch (error) {
+                tx.abort();
+                reject(error);
+            }
+        });
+    } finally {
+        db.close();
+    }
+}
+
+function read(store, key) {
+    return transact(store, 'readonly', tx => tx.objectStore(store).get(key));
+}
+
+function write(store, key, value) {
+    return transact(store, 'readwrite', tx => {
+        tx.objectStore(store).put(value, key);
+    });
+}
+
+function appendUnique(storeName, key, item) {
+    return transact(storeName, 'readwrite', tx => {
+        const store = tx.objectStore(storeName);
+        const request = store.get(key);
+        request.onsuccess = () => {
+            const items = Array.isArray(request.result) ? request.result : [];
+            if (!items.includes(item)) store.put([...items, item], key);
+        };
+    });
+}
+
+function clearStores(stores) {
+    return transact(stores, 'readwrite', tx => {
+        for (const name of stores) tx.objectStore(name).clear();
+    });
+}
+
+// These setters have synchronous wasm-bindgen callers. Handle failures even
+// when the caller does not await the returned promise.
+export function setSettingToIndexedDB(key, value) {
+    return write('settings', key, String(value)).catch(error => {
+        console.error('[IndexedDB] Could not save setting', error);
+    });
+}
+
+export function getSettingsFromIndexedDB(callback) {
+    const entries = [];
+    return transact('settings', 'readonly', tx => {
+        const request = tx.objectStore('settings').openCursor();
+        request.onsuccess = () => {
+            const cursor = request.result;
+            if (!cursor) return;
+            entries.push([cursor.key, cursor.value]);
+            cursor.continue();
+        };
+    }).then(() => callback(Object.fromEntries(entries)), error => {
+        console.error('[IndexedDB] Could not read settings', error);
+        callback({ __indexeddb_error: 'Failed to read settings from IndexedDB' });
+    });
+}
+
+export function setChoiceToIndexedDB(chapterId, paragraphId) {
+    return appendUnique('choices', chapterId, paragraphId);
+}
+
+export function setChoicesToIndexedDB(chapterId, idsArray) {
+    return write('choices', chapterId, idsArray);
+}
+
 export async function getChoiceFromIndexedDB(chapterId) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('choices', 'readonly');
-        const store = tx.objectStore('choices');
-        const getReq = store.get(chapterId);
-        getReq.onsuccess = function () {
-            let arr = getReq.result;
-            if (!Array.isArray(arr)) arr = [];
-            resolve(arr);
-        };
-        getReq.onerror = function (e) {
-            console.error("Get request error in getChoiceFromIndexedDB: ", e.target.error);
-            reject(e.target.error);
-        };
-        tx.oncomplete = function () {
-            db.close();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in getChoiceFromIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+    const ids = await read('choices', chapterId);
+    return Array.isArray(ids) ? ids : [];
 }
 
-// 儲存停用選項狀態，key 為 paragraphId，value 為 choiceIndex 陣列
-export async function setDisabledChoiceToIndexedDB(paragraphId, choiceIndex) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('disabled_choices', 'readwrite');
-        const store = tx.objectStore('disabled_choices');
-        const getReq = store.get(paragraphId);
-
-        getReq.onsuccess = function () {
-            let arr = getReq.result;
-            if (!Array.isArray(arr)) arr = [];
-            if (!arr.includes(choiceIndex)) {
-                arr.push(choiceIndex);
-            }
-            const putReq = store.put(arr, paragraphId);
-            putReq.onsuccess = () => { };
-            putReq.onerror = (e) => { };
-        };
-        getReq.onerror = function (e) {
-            const putReq = store.put([choiceIndex], paragraphId);
-            putReq.onsuccess = () => { };
-            putReq.onerror = (e) => { };
-        };
-
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in setDisabledChoiceToIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+export function setDisabledChoiceToIndexedDB(paragraphId, choiceIndex) {
+    return appendUnique('disabled_choices', paragraphId, choiceIndex);
 }
 
-// 取得停用選項狀態，返回指定段落的所有停用選項陣列
 export async function getDisabledChoicesFromIndexedDB(paragraphId) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('disabled_choices', 'readonly');
-        const store = tx.objectStore('disabled_choices');
-        const getReq = store.get(paragraphId);
+    const indices = await read('disabled_choices', paragraphId);
+    return Array.isArray(indices) ? indices : [];
+}
 
-        getReq.onsuccess = function () {
-            let arr = getReq.result;
-            if (!Array.isArray(arr)) arr = [];
-            resolve(arr);
-        };
-        getReq.onerror = function (e) {
-            console.error("Get request error in getDisabledChoicesFromIndexedDB: ", e.target.error);
-            reject(e.target.error);
-        };
-
-        tx.oncomplete = function () {
-            db.close();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in getDisabledChoicesFromIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
+export function clearDisabledChoicesForParagraph(paragraphId) {
+    return transact('disabled_choices', 'readwrite', tx => {
+        tx.objectStore('disabled_choices').delete(paragraphId);
     });
 }
 
-// 儲存具有影響的選項影響（人格/關係）
-export async function setChoiceImpactsToIndexedDB(paragraphId, choiceIndex, impactsJson) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('choice_impacts', 'readwrite');
-        const store = tx.objectStore('choice_impacts');
-        const key = `${paragraphId}:${choiceIndex}`;
-        const putReq = store.put(impactsJson, key);
-
-        putReq.onsuccess = () => { };
-        putReq.onerror = (e) => {
-            console.error("Put request error in setChoiceImpactsToIndexedDB: ", e.target.error);
-        };
-
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in setChoiceImpactsToIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+export function setChoiceImpactsToIndexedDB(paragraphId, choiceIndex, impactsJson) {
+    return write('choice_impacts', `${paragraphId}:${choiceIndex}`, impactsJson);
 }
 
-// 取得指定段落選項影響
 export async function getChoiceImpactsFromIndexedDB(paragraphId, choiceIndex) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('choice_impacts', 'readonly');
-        const store = tx.objectStore('choice_impacts');
-        const key = `${paragraphId}:${choiceIndex}`;
-        const getReq = store.get(key);
-
-        getReq.onsuccess = function () {
-            resolve(getReq.result || null);
-        };
-        getReq.onerror = function (e) {
-            console.error("Get request error in getChoiceImpactsFromIndexedDB: ", e.target.error);
-            reject(e.target.error);
-        };
-
-        tx.oncomplete = function () {
-            db.close();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in getChoiceImpactsFromIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+    return (await read('choice_impacts', `${paragraphId}:${choiceIndex}`)) ?? null;
 }
 
-// 儲存累積後的最新人物屬性/關係狀態
-export async function setLatestCharacterStateToIndexedDB(stateJson) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('character_states', 'readwrite');
-        const store = tx.objectStore('character_states');
-        const putReq = store.put(stateJson, 'latest');
-
-        putReq.onsuccess = () => { };
-        putReq.onerror = (e) => {
-            console.error("Put request error in setLatestCharacterStateToIndexedDB: ", e.target.error);
-        };
-
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in setLatestCharacterStateToIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+export function setLatestCharacterStateToIndexedDB(stateJson) {
+    return write('character_states', 'latest', stateJson);
 }
 
-// 取得最新人物屬性/關係狀態
 export async function getLatestCharacterStateFromIndexedDB() {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('character_states', 'readonly');
-        const store = tx.objectStore('character_states');
-        const getReq = store.get('latest');
-
-        getReq.onsuccess = function () {
-            resolve(getReq.result || null);
-        };
-        getReq.onerror = function (e) {
-            console.error("Get request error in getLatestCharacterStateFromIndexedDB: ", e.target.error);
-            reject(e.target.error);
-        };
-
-        tx.oncomplete = function () {
-            db.close();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in getLatestCharacterStateFromIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+    return (await read('character_states', 'latest')) ?? null;
 }
 
-// 清除指定段落的停用選項
-export async function clearDisabledChoicesForParagraph(paragraphId) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('disabled_choices', 'readwrite');
-        const store = tx.objectStore('disabled_choices');
-        const deleteReq = store.delete(paragraphId);
-
-        deleteReq.onsuccess = function () { };
-        deleteReq.onerror = function (e) { };
-
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in clearDisabledChoicesForParagraph: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
-}
-
-// 儲存隨機選擇結果
 export function setRandomChoiceToIndexedDB(paragraphId, choiceIndex, originalChoices, selectedChoice) {
-    const request = indexedDB.open('ifecaro', DB_VERSION);
-    request.onupgradeneeded = function (event) {
-        const db = event.target.result;
-        if (!db.objectStoreNames.contains('settings')) {
-            db.createObjectStore('settings');
-        }
-        if (!db.objectStoreNames.contains('choices')) {
-            db.createObjectStore('choices');
-        }
-        if (!db.objectStoreNames.contains('disabled_choices')) {
-            db.createObjectStore('disabled_choices');
-        }
-        if (!db.objectStoreNames.contains('random_choices')) {
-            db.createObjectStore('random_choices');
-        }
-    };
-    request.onsuccess = function (event) {
-        const db = event.target.result;
-        const tx = db.transaction('random_choices', 'readwrite');
-        const store = tx.objectStore('random_choices');
-        const key = `${paragraphId}:${choiceIndex}`;
-        const value = {
-            originalChoices: originalChoices,
-            selectedChoice: selectedChoice
-        };
-        const putReq = store.put(value, key);
-        putReq.onsuccess = function () { };
-        putReq.onerror = function (e) { };
-        tx.oncomplete = function () {
-            db.close();
-        };
-        tx.onerror = function (e) { };
-    };
-    request.onerror = function (event) { };
+    return write('random_choices', `${paragraphId}:${choiceIndex}`, { originalChoices, selectedChoice })
+        .catch(error => console.error('[IndexedDB] Could not save random choice', error));
 }
 
-// 取得隨機選擇結果
 export function getRandomChoiceFromIndexedDB(paragraphId, choiceIndex, callback) {
-    const request = indexedDB.open('ifecaro', DB_VERSION);
-    request.onupgradeneeded = function (event) {
-        const db = event.target.result;
-        if (!db.objectStoreNames.contains('settings')) {
-            db.createObjectStore('settings');
-        }
-        if (!db.objectStoreNames.contains('choices')) {
-            db.createObjectStore('choices');
-        }
-        if (!db.objectStoreNames.contains('disabled_choices')) {
-            db.createObjectStore('disabled_choices');
-        }
-        if (!db.objectStoreNames.contains('random_choices')) {
-            db.createObjectStore('random_choices');
-        }
-    };
-    request.onsuccess = function (event) {
-        const db = event.target.result;
-        const tx = db.transaction('random_choices', 'readonly');
-        const store = tx.objectStore('random_choices');
-        const key = `${paragraphId}:${choiceIndex}`;
-        const getReq = store.get(key);
-        getReq.onsuccess = function () {
-            const result = getReq.result;
-            callback(result);
-            db.close();
-        };
-        getReq.onerror = function (e) {
-            callback(null);
-            db.close();
-        };
-        tx.oncomplete = function () { };
-        tx.onerror = function (e) { };
-    };
-    request.onerror = function (event) {
+    return read('random_choices', `${paragraphId}:${choiceIndex}`).then(callback, error => {
+        console.error('[IndexedDB] Could not read random choice', error);
         callback(null);
-    };
-}
-
-// 儲存完整路徑
-export async function setChoicesToIndexedDB(chapterId, idsArray) {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('choices', 'readwrite');
-        const store = tx.objectStore('choices');
-        const putReq = store.put(idsArray, chapterId);
-        putReq.onsuccess = function () { };
-        putReq.onerror = function (e) { };
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in setChoicesToIndexedDB: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
     });
 }
 
-// 清除所有選擇和隨機選擇
-export async function clearChoicesAndRandomChoices() {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction(['choices', 'random_choices'], 'readwrite');
-        const choicesStore = tx.objectStore('choices');
-        const randomChoicesStore = tx.objectStore('random_choices');
-        choicesStore.clear();
-        randomChoicesStore.clear();
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in clearChoicesAndRandomChoices: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+export function clearChoicesAndRandomChoices() {
+    return clearStores(['choices', 'random_choices']);
 }
 
-// 清除所有停用選項
-export async function clearAllDisabledChoices() {
-    const db = await openDB();
-    return new Promise((resolve, reject) => {
-        const tx = db.transaction('disabled_choices', 'readwrite');
-        const store = tx.objectStore('disabled_choices');
-        store.clear();
-        tx.oncomplete = function () {
-            db.close();
-            resolve();
-        };
-        tx.onerror = function (e) {
-            console.error("Transaction error in clearAllDisabledChoices: ", e.target.error);
-            db.close();
-            reject(e.target.error);
-        };
-    });
+export function clearAllDisabledChoices() {
+    return clearStores(['disabled_choices']);
 }
 
-// 確保函數被暴露給 window 物件
+// Preserve the existing settings menu's scope, including the character snapshot.
+export function clearStoryChoices() {
+    return clearStores(['choices', 'random_choices', 'disabled_choices']);
+}
+
 window.clearAllDisabledChoices = clearAllDisabledChoices;

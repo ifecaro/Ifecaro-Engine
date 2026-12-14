@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 use ifecaro::services::indexeddb::{
-    clear_all_disabled_choices_from_indexeddb, get_choice_from_indexeddb,
+    clear_all_disabled_choices_from_indexeddb, configure_player_storage, get_choice_from_indexeddb,
     get_disabled_choices_from_indexeddb, set_choices_to_indexeddb,
     set_disabled_choice_to_indexeddb,
 };
@@ -14,6 +14,7 @@ wasm_bindgen_test_configure!(run_in_browser);
 
 #[wasm_bindgen_test]
 async fn test_indexeddb_choices_full_path_real() {
+    configure_player_storage("ifecaro-test");
     console::log_1(&"Starting test_indexeddb_choices_full_path_real".into());
 
     let chapter_id = "chapter1";
@@ -41,6 +42,7 @@ async fn test_indexeddb_choices_full_path_real() {
 
 #[wasm_bindgen_test]
 async fn test_disabled_choices_storage() {
+    configure_player_storage("ifecaro-test");
     console::log_1(&"Starting test_disabled_choices_storage".into());
 
     // 清空所有停用選項
@@ -74,6 +76,7 @@ async fn test_disabled_choices_storage() {
 
 #[wasm_bindgen_test]
 async fn test_disabled_choices_persistence() {
+    configure_player_storage("ifecaro-test");
     console::log_1(&"Starting test_disabled_choices_persistence".into());
 
     let paragraph_id = "test_paragraph_persistence";
@@ -114,6 +117,7 @@ async fn test_disabled_choices_persistence() {
 
 #[wasm_bindgen_test]
 async fn test_clear_all_disabled_choices_functionality() {
+    configure_player_storage("ifecaro-test");
     console::log_1(&"Starting test_clear_all_disabled_choices_functionality".into());
 
     // Insert a disabled choice

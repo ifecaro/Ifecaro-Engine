@@ -168,6 +168,22 @@ pub fn app_env_label() -> &'static str {
         .unwrap_or("development")
 }
 
+// Only the production build can open the legacy database. Use the build
+// environment even for staging on a dedicated host or a custom mount.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn player_storage_name(env: &str) -> &'static str {
+    match env {
+        "production" => "ifecaro",
+        "staging" => "ifecaro-staging",
+        _ => "ifecaro-development",
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn session_key(key: &str) -> String {
+    format!("{}_{key}", player_storage_name(app_env_label()))
+}
+
 pub static PARAGRAPHS: &str = "/collections/paragraphs/records";
 pub static CHAPTERS: &str = "/collections/chapters/records";
 #[allow(dead_code)]
@@ -215,7 +231,19 @@ pub static LANGUAGES: [Language; 7] = [
 
 #[cfg(test)]
 mod tests {
-    use super::deployment_mount;
+    use super::{deployment_mount, player_storage_name};
+
+    #[test]
+    fn only_production_reuses_legacy_player_data() {
+        assert_eq!(player_storage_name("production"), "ifecaro");
+        for env in ["staging", "development", ""] {
+            assert_ne!(player_storage_name(env), "ifecaro");
+        }
+        assert_ne!(
+            player_storage_name("staging"),
+            player_storage_name("development")
+        );
+    }
 
     #[test]
     fn staging_paths_use_the_public_mount_even_without_metadata() {

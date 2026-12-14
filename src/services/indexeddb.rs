@@ -2,6 +2,12 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(module = "/src/services/indexeddb_js.js")]
 extern "C" {
+    #[wasm_bindgen(js_name = configurePlayerStorage)]
+    pub fn configure_player_storage(name: &str);
+
+    #[wasm_bindgen(js_name = clearStoryChoices, catch)]
+    pub async fn clear_story_choices() -> Result<(), JsValue>;
+
     #[wasm_bindgen(js_name = setSettingToIndexedDB)]
     pub fn set_setting_to_indexeddb(key: &str, value: &str);
 
