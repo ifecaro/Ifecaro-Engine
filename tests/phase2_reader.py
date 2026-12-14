@@ -71,8 +71,8 @@ def check_builds(browser, production, staging):
             number = int(parse_qs(url.query).get("page", ["1"])[0])
             calls.add((mount, collection, number))
             records = data[collection]
-            if collection == "paragraphs" and number == 2 and fault:
-                if fault == "invalid":
+            if fault and collection == fault[0] and number == 2:
+                if fault[1] == "invalid":
                     return route.fulfill(content_type="application/json", body='{"items":[')
                 return route.fulfill(status=503)
             page = dict(items=records[number-1:number], perPage=1, totalItems=len(records),
@@ -142,11 +142,16 @@ def check_builds(browser, production, staging):
     prod.wait_for_url(ORIGIN + "/staging/en-US")
     assert prod.evaluate("sessionStorage.getItem('ifecaro_language')") == "zh-TW"
     assert prod.evaluate("sessionStorage.getItem('ifecaro-staging_language')") == "en-US"
-    for fault in ["invalid", "503"]:
-        test.reload()
-        test.locator(".story-load-error").wait_for()
-        assert test.locator("article ol li").count() == 0
-    print("Session language and page two failures passed", flush=True)
+    for collection in data:
+        for error in ["invalid", "503"]:
+            fault = (collection, error)
+            test.reload()
+            test.locator(".story-load-error").wait_for()
+            # A complete paragraph list alone still exposes playable choices
+            # when the second page of the chapter list fails.
+            assert not test.locator(".story-content-container").count(), fault
+            assert not test.locator("article ol li").count(), fault
+        print(collection, "page two JSON and HTTP failures passed", flush=True)
     fault = None
     for page, mount, width in [(prod, "", 1280), (test, "/staging", 390)]:
         page.set_viewport_size({"width": width, "height": 844})

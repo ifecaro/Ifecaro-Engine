@@ -28,7 +28,7 @@
 
 沿用現行 PocketBase JSON，沒有新增二進位檔、密鑰或資料庫 migration。現行第一版格式沒有獨立的線上版本欄位。段落以記錄 ID 和 `chapter_id` 關聯，`texts` 保存各語系內容，選項 `to` 支援字串或字串陣列。新增可選欄位時舊客戶端忽略未知欄位，必填欄位或型別變更須先提供相容解析及測例。
 
-[清單載入器](../src/services/api.rs)依序取回 `page`、`perPage`、`totalItems`、`totalPages` 和 `items`。支援 UTF-8 BOM、空清單與只有 `items` 的舊單頁回應。頁碼重複、筆數不全、總數改變、JSON 損壞或 HTTP 失敗時，該清單不發布部分結果。頁面之間若資料變動但筆數相同，僅靠分頁資訊無法保證一致快照。
+[清單載入器](../src/services/api.rs)依序取回 `page`、`perPage`、`totalItems`、`totalPages` 和 `items`。支援 UTF-8 BOM、空清單與只有 `items` 的舊單頁回應。頁碼重複、筆數不全、總數改變、JSON 損壞或 HTTP 失敗時，該清單不發布部分結果。故事頁等章節和段落都載入完成後才顯示正文、產生選項或自動展開。頁面之間若資料變動但筆數相同，僅靠分頁資訊無法保證一致快照。
 
 ## IFC-203　路由切換、網址和行動版
 
@@ -62,4 +62,4 @@ python tests/phase2_reader.py "$work/production" "$work/staging"
 ```
 
 - [IndexedDB 測試](../tests/player_storage.js)覆蓋新建、v5、完整及缺表的 v6、先讀隨機、舊連線阻擋、較新版本、交易中斷與兩站交互操作。
-- [瀏覽器測試](../tests/phase2_reader.py)使用一頁一筆的兩頁章節及段落，驗證跨頁選擇、兩站重整、導覽、清除與語言隔離，並對第二頁注入截斷 JSON 和 HTTP 503。另檢查啟動位置、圖示回應以及 1280×844 和 390×844 的實際按鈕點擊。行動尺寸由 Chromium 模擬，未驗證 Android／Termux 實機。
+- [瀏覽器測試](../tests/phase2_reader.py)使用一頁一筆的兩頁章節及段落，驗證跨頁選擇、兩站重整、導覽、清除與語言隔離。分別對章節與段落的第二頁注入截斷 JSON 和 HTTP 503，確認只顯示錯誤，無法操作殘留選項。另檢查啟動位置、圖示回應以及 1280×844 和 390×844 的實際按鈕點擊。行動尺寸由 Chromium 模擬，未驗證 Android／Termux 實機。

@@ -414,6 +414,12 @@ pub fn Story(props: StoryProps) -> Element {
     let show_chapter_title = use_signal(|| true);
     let mut paragraphs_load_state = use_signal(|| LoadState::NotRequested);
     let mut chapters_load_state = use_signal(|| LoadState::NotRequested);
+    // Branch selection and history depend on both collections. A failed
+    // chapter request must not leave the first paragraph playable.
+    let story_ready = use_memo(move || {
+        *paragraphs_load_state.read() == LoadState::Loaded
+            && *chapters_load_state.read() == LoadState::Loaded
+    });
     let mut api_debug_state = use_signal(ApiRequestDebugState::default);
     let _settings_context = settings_context.clone();
     let _selected_targets: Vec<String> = Vec::new();
@@ -645,6 +651,9 @@ pub fn Story(props: StoryProps) -> Element {
         let last_target_id = Rc::new(RefCell::new(String::new()));
         let _last_target_id = last_target_id.clone();
         use_effect(move || {
+            if !story_ready() {
+                return;
+            }
             // 取 expanded_paragraphs 的最後一個段落
             let expanded_vec = _expanded_paragraphs.read().clone();
             let paragraph = expanded_vec.last();
@@ -737,6 +746,9 @@ pub fn Story(props: StoryProps) -> Element {
         let state = state.clone();
         let last_expansion_id = Rc::new(RefCell::new(String::new()));
         use_effect(move || {
+            if !story_ready() {
+                return;
+            }
             let target_id = story_context.read().target_paragraph_id.clone();
             if target_id.is_none() {
                 return;
@@ -1055,7 +1067,7 @@ pub fn Story(props: StoryProps) -> Element {
         // Capture context signal once (hook call allowed here)
         let story_ctx_signal = use_story_context();
         use_effect(move || {
-            if *choice_ids_initialized.peek() {
+            if *chapters_load_state.read() != LoadState::Loaded || *choice_ids_initialized.peek() {
                 return;
             }
             let chapters = story_ctx_signal.read().chapters.read().clone();
@@ -1812,20 +1824,21 @@ pub fn Story(props: StoryProps) -> Element {
                 class: "story-load-error",
                 "資料載入失敗，請重試"
             }
-        }
-        StoryContent {
-            paragraph: story_merged_context.read().merged_paragraph.clone(),
-            choices: current_choices.read().clone(),
-            enabled_choices: enabled_choices.read().clone(),
-            on_choice_click: on_choice_click.clone(),
-            on_toggle_reader_mode: EventHandler::new(|_| {}), // Empty handler since we moved it to navbar
-            countdowns: countdowns.clone(),
-            max_times: max_times.clone(),
-            progress_started: progress_started.clone(),
-            disabled_by_countdown: disabled_by_countdown.clone(),
-            reader_mode: reader_mode,
-            chapter_title: chapter_title,
-            current_paragraph_id: current_paragraph_id,
+        } else if story_ready() {
+            StoryContent {
+                paragraph: story_merged_context.read().merged_paragraph.clone(),
+                choices: current_choices.read().clone(),
+                enabled_choices: enabled_choices.read().clone(),
+                on_choice_click: on_choice_click.clone(),
+                on_toggle_reader_mode: EventHandler::new(|_| {}), // Empty handler since we moved it to navbar
+                countdowns: countdowns.clone(),
+                max_times: max_times.clone(),
+                progress_started: progress_started.clone(),
+                disabled_by_countdown: disabled_by_countdown.clone(),
+                reader_mode: reader_mode,
+                chapter_title: chapter_title,
+                current_paragraph_id: current_paragraph_id,
+            }
         }
     }
 }
