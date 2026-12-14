@@ -9,31 +9,31 @@ fn read_repo_file(relative_path: &str) -> String {
 }
 
 #[test]
-fn dioxus_head_uses_root_relative_assets_for_deep_link_refreshes() {
-    let config = read_repo_file("Dioxus.toml");
-
-    for required_path in [
-        "href=\"/assets/dioxus/Ifecaro-Engine.js\"",
-        "href=\"/assets/dioxus/Ifecaro-Engine_bg.wasm\"",
-        "href=\"/assets/fonts/NotoSansTC-Regular.woff2\"",
-        "href=\"/manifest.json\"",
-    ] {
-        assert!(
-            config.contains(required_path),
-            "Dioxus.toml should include {required_path} so direct loads of nested routes fetch assets from the site root"
-        );
+fn head_leaves_hashed_preloads_to_dioxus() {
+    for source in ["Dioxus.toml", "index.html"] {
+        let head = read_repo_file(source);
+        assert!(head.contains("href=\"/manifest.json\""));
+        assert!(!head.contains("NotoSansTC-Regular.woff2"));
+        assert!(!head.contains("/assets/dioxus/Ifecaro-Engine"));
     }
+}
 
-    for broken_relative_path in [
-        "href=\"assets/dioxus/Ifecaro-Engine.js\"",
-        "href=\"assets/dioxus/Ifecaro-Engine_bg.wasm\"",
-        "href=\"assets/fonts/NotoSansTC-Regular.woff2\"",
-        "href=\"manifest.json\"",
-    ] {
-        assert!(
-            !config.contains(broken_relative_path),
-            "Dioxus.toml should not contain {broken_relative_path}; relative assets resolve under /zh-TW/dashboard on hard refresh"
-        );
+#[test]
+fn manifest_stays_under_its_deployment_mount() {
+    let manifest: serde_json::Value =
+        serde_json::from_str(&read_repo_file("public/manifest.json")).unwrap();
+    assert_eq!(manifest["start_url"], "./");
+    assert_eq!(manifest["scope"], "./");
+    for icon in manifest["icons"].as_array().unwrap() {
+        let path = icon["src"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("./img/icons/")
+            .unwrap();
+        assert!(Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("public/img/icons")
+            .join(path)
+            .is_file());
     }
 }
 

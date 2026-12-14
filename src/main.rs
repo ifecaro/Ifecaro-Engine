@@ -158,6 +158,9 @@ fn App() -> Element {
         };
 
         // WebHistory can temporarily strip the query before the route layout mounts.
+        use_context_provider(|| {
+            components::settings::DebugMode(constants::config::should_show_story_debug_info())
+        });
         let show_version = use_hook(should_show_version_label);
         let app_version = app_version_label();
         let app_env = app_env_label();
@@ -423,7 +426,7 @@ fn NodeRuntimePanel(
 
     rsx! {
         div {
-            class: "fixed bottom-4 right-4 z-50 max-w-md rounded bg-white/90 p-4 text-sm shadow-lg dark:bg-black/70",
+            class: "fixed bottom-16 sm:bottom-2 right-4 z-50 max-w-md rounded bg-white/90 p-4 text-sm shadow-lg dark:bg-black/70",
             h3 { class: "mb-2 font-bold", "Node Runtime Demo" }
             p { "Node: {state.current_node_id}" }
             p { "Outcome tier: {outcome_tier}" }

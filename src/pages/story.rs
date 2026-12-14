@@ -434,7 +434,7 @@ pub fn Story(props: StoryProps) -> Element {
             }
             fetch_initialized.set(true);
             let toast = toast.clone();
-            spawn_local(async move {
+            spawn(async move {
                 if let Ok(mut debug) = api_debug_state.try_write() {
                     debug.settings = LoadState::Loading;
                     debug.last_step = "讀取 IndexedDB 設定".to_string();
@@ -595,7 +595,7 @@ pub fn Story(props: StoryProps) -> Element {
             if *chapters_loaded.peek() {
                 return;
             }
-            spawn_local(async move {
+            spawn(async move {
                 if let Ok(mut debug) = api_debug_state.try_write() {
                     debug.chapters = LoadState::Loading;
                     debug.last_step = "請求章節資料".to_string();
@@ -1064,7 +1064,7 @@ pub fn Story(props: StoryProps) -> Element {
             }
             choice_ids_initialized.set(true);
             let mut story_context = story_ctx_signal.clone();
-            spawn_local(async move {
+            spawn(async move {
                 let mut all_ids = Vec::new();
                 let mut chapters_sorted = chapters.clone();
                 chapters_sorted.sort_by_key(|c| c.order);

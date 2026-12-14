@@ -10,8 +10,9 @@ use crate::utils::theme::{apply_theme_class, ThemeMode};
 use dioxus::prelude::*;
 use dioxus_i18n::t;
 use dioxus_toastr::use_toast;
-#[cfg(target_arch = "wasm32")]
-use web_sys::window;
+
+#[derive(Clone, Copy)]
+pub(crate) struct DebugMode(pub bool);
 
 const MENU_ITEM: &str = "w-full text-left px-4 py-2 text-sm text-gray-700 dark:text-gray-300 paper:text-[#374151] hover:bg-gray-100 dark:hover:bg-gray-700 paper:hover:bg-[#f0e6cf] pen-texture-text";
 
@@ -66,22 +67,7 @@ pub fn Settings(props: SettingsProps) -> Element {
 
     let reader_mode_status = if reader_mode { t!("on") } else { t!("off") };
 
-    // debugmode detection initial mount
-    #[cfg(target_arch = "wasm32")]
-    let debugmode_signal = use_signal(|| {
-        let raw = window()
-            .expect("no global `window` exists")
-            .location()
-            .search()
-            .unwrap_or_default();
-        raw.split('?').nth(1).unwrap_or("").split('&').any(|pair| {
-            let mut iter = pair.split('=');
-            iter.next() == Some("debugmode") && iter.next() == Some("true")
-        })
-    });
-    #[cfg(not(target_arch = "wasm32"))]
-    let debugmode_signal = use_signal(|| false);
-    let show_clear = cfg!(debug_assertions) || *debugmode_signal.read();
+    let show_clear = use_context::<DebugMode>().0;
     let theme_layout_class = if *props.is_desktop.read() {
         "grid grid-cols-2 gap-2"
     } else {
