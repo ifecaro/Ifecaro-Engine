@@ -57,6 +57,18 @@ pub struct Text {
     pub choices: Vec<String>,
 }
 
+impl Paragraph {
+    fn translation(&self, lang: &str) -> Option<&Text> {
+        self.texts.iter().find(|text| text.lang == lang)
+    }
+
+    fn has_readable_translation(&self, lang: &str) -> bool {
+        // Check the same entry the reader renders, even for malformed duplicates.
+        self.translation(lang)
+            .is_some_and(|text| !text.paragraphs.trim().is_empty())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComplexChoice {
     pub to: Vec<String>,
@@ -276,19 +288,15 @@ pub fn merge_paragraphs_for_lang(
 
     let estimated_capacity: usize = paragraphs_to_process
         .iter()
-        .filter_map(|p| {
-            p.texts
-                .iter()
-                .find(|t| t.lang == current_language)
-                .map(|t| t.paragraphs.len() + 2)
-        })
+        .filter_map(|p| p.translation(current_language))
+        .map(|t| t.paragraphs.len() + 2)
         .sum();
     let mut merged_paragraph_str = String::with_capacity(estimated_capacity);
 
     // If it's a settings chapter in reader mode, we still want to merge paragraphs just like normal chapters.
 
     for paragraph in paragraphs_to_process {
-        if let Some(text) = paragraph.texts.iter().find(|t| t.lang == current_language) {
+        if let Some(text) = paragraph.translation(current_language) {
             if !merged_paragraph_str.is_empty() {
                 merged_paragraph_str.push_str("\n\n");
             }
@@ -357,11 +365,7 @@ pub fn paragraph_has_translation(paragraphs: &[Paragraph], paragraph_id: &str, l
     paragraphs
         .iter()
         .find(|p| p.id.trim() == paragraph_id.trim())
-        .is_some_and(|p| {
-            p.texts
-                .iter()
-                .any(|t| t.lang == lang && !t.paragraphs.trim().is_empty())
-        })
+        .is_some_and(|p| p.has_readable_translation(lang))
 }
 
 fn playable_targets(
@@ -730,7 +734,7 @@ pub fn Story(props: StoryProps) -> Element {
             if let Some(paragraph) = paragraph {
                 current_paragraph.set(Some(paragraph.clone()));
                 let lang = state().current_language;
-                let Some(text) = paragraph.texts.iter().find(|t| t.lang == lang) else {
+                let Some(text) = paragraph.translation(&lang) else {
                     current_text.set(None);
                     current_choices.set(Vec::new());
                     enabled_choices.set(HashSet::new());
@@ -1246,7 +1250,7 @@ pub fn Story(props: StoryProps) -> Element {
             let lang = state().current_language;
             let loaded = paragraph_data.read();
             let disabled = disabled_by_countdown.read();
-            let Some(text) = current.texts.iter().find(|text| text.lang == lang) else {
+            let Some(text) = current.translation(&lang) else {
                 return;
             };
             for (index, choice) in current.choices.iter().enumerate() {
@@ -1268,12 +1272,9 @@ pub fn Story(props: StoryProps) -> Element {
                     .map(str::trim)
                     .filter(|id| !id.is_empty() && !path.iter().any(|p| p.id == *id))
                     .find_map(|id| {
-                        loaded.iter().find(|p| {
-                            p.id == id
-                                && p.texts
-                                    .iter()
-                                    .any(|t| t.lang == lang && !t.paragraphs.trim().is_empty())
-                        })
+                        loaded
+                            .iter()
+                            .find(|p| p.id == id && p.has_readable_translation(&lang))
                     })
                 else {
                     continue;

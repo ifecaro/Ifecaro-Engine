@@ -98,17 +98,24 @@ def branches(browser, dist, env):
             assert character["traits_flags"] == {"route": {label: True}}, character["traits_flags"]
 
 
+def blank_first_translation():
+    node = paragraph("duplicate", " ")
+    node["texts"].append(dict(node["texts"][0], paragraphs="A"))
+    return node
+
+
 def translations(browser, dist, env):
-    nodes = [scene(START, ("", "ok", {}), ("Blank", "blank", {}), ("Valid", "ok", {})),
-             scene("ok"), paragraph("blank", "  ")]
+    nodes = [scene(START, ("", "ok", {}), ("Blank", "blank", {}),
+                   ("Duplicate", "duplicate", {}), ("Valid", "ok", {})),
+             scene("ok"), paragraph("blank", "  "), blank_first_translation()]
     with reader(browser, dist, env, nodes) as page:
         rows = page.locator("article ol li")
-        rows.nth(2).wait_for()
-        for index in [0, 1]:
+        rows.nth(3).wait_for()
+        for index in [0, 1, 2]:
             assert "cursor-not-allowed" in rows.nth(index).get_attribute("class"), index
             rows.nth(index).click()
             page.locator(".story-content-container").press(str(index + 1))
-        page.locator(".story-content-container").press("3")
+        page.locator(".story-content-container").press("4")
         page.get_by_text("Scene ok", exact=True).wait_for()
         page.wait_for_function("async () => (await saved('choices', 'chapter1'))?.includes('ok')")
 
@@ -154,9 +161,9 @@ def auto_read(browser, dist, env):
 
 def timeouts(browser, dist, env):
     nodes = [
-        scene(START, ("Early", "manual", dict(time_limit=1, timeout_to="absent, blank, middle"))),
+        scene(START, ("Early", "manual", dict(time_limit=1, timeout_to="absent, blank, duplicate, middle"))),
         scene("middle", ("Second", "manual", dict(time_limit=30, timeout_to="late"))),
-        scene("manual"), scene("late"), paragraph("blank", " "),
+        scene("manual"), scene("late"), paragraph("blank", " "), blank_first_translation(),
     ]
     with reader(browser, dist, env, nodes) as page:
         # The first timer must not expire the second choice at the same index.
