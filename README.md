@@ -2,6 +2,10 @@
 
 A modern web-based interactive story engine built with Rust and Dioxus, featuring comprehensive testing suite, automated deployment tools, and an intuitive command-line interface.
 
+**Repository scope**
+
+This repository contains the engine, tools and synthetic tests. Keep story text, characters, branch maps, record IDs, exports and validation reports outside the repository and pull requests. Load content through the configured backend or pass an external directory to the [offline validator](docs/ENGINE_VALIDATION.md).
+
 ## 📋 Table of Contents
 
 - [Overview](#overview)

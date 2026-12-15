@@ -153,6 +153,23 @@ export async function getChoiceImpactsFromIndexedDB(paragraphId, choiceIndex) {
     return (await read('choice_impacts', `${paragraphId}:${choiceIndex}`)) ?? null;
 }
 
+// Use one read-write transaction so consecutive choices see the latest
+// committed snapshot. The Rust callback is synchronous and may reject corrupt data.
+export function updateLatestCharacterState(update) {
+    return transact('character_states', 'readwrite', tx => {
+        const store = tx.objectStore('character_states');
+        const request = store.get('latest');
+        request.onsuccess = () => {
+            const next = update(request.result);
+            if (typeof next !== 'string') {
+                tx.abort();
+                return;
+            }
+            store.put(next, 'latest');
+        };
+    });
+}
+
 export function setLatestCharacterStateToIndexedDB(stateJson) {
     return write('character_states', 'latest', stateJson);
 }

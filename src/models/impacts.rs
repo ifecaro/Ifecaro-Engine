@@ -68,7 +68,7 @@ pub enum Impact {
     },
     Flag {
         character_id: String,
-        /// Path inside traits_flags (e.g. ["saved_the_boy"]).
+        /// Path inside traits_flags (e.g. ["flag_a"]).
         path: Vec<String>,
         value: Value,
     },
@@ -265,26 +265,25 @@ fn apply_numeric_op(
 }
 
 fn set_flag_path(root: &mut Value, path: &[String], value: Value) {
+    // Support both the relative model path and the documented traits_flags prefix.
+    let path = match path {
+        [prefix, rest @ ..] if prefix == "traits_flags" => rest,
+        _ => path,
+    };
+    let Some((key, parents)) = path.split_last() else {
+        return;
+    };
     let mut cursor = root;
-    for (index, key) in path.iter().enumerate() {
-        if index == path.len() - 1 {
-            if let Some(map) = cursor.as_object_mut() {
-                map.insert(key.clone(), value);
-            }
-            return;
-        }
-
-        if !cursor.get(key).is_some() {
-            if let Some(map) = cursor.as_object_mut() {
-                map.insert(key.clone(), json!({}));
-            }
-        }
-
-        cursor = cursor.get_mut(key).unwrap();
+    for parent in parents {
         if !cursor.is_object() {
             *cursor = json!({});
         }
+        cursor = &mut cursor[parent.as_str()];
     }
+    if !cursor.is_object() {
+        *cursor = json!({});
+    }
+    cursor[key.as_str()] = value;
 }
 
 #[allow(dead_code)]
@@ -413,9 +412,8 @@ pub fn apply_impacts_preview(
                 path,
                 value,
             } => {
-                if let Some(attr) = characters.get_mut(character_id) {
-                    set_flag_path(&mut attr.traits_flags, path, value.clone());
-                }
+                let attr = characters.entry(character_id.clone()).or_default();
+                set_flag_path(&mut attr.traits_flags, path, value.clone());
             }
         }
     }

@@ -33,7 +33,7 @@ def check_storage(browser):
 
 
 ORIGIN = "https://ifecaro.com"
-START = "storystartpoint"
+START = "node_0"
 END = "destination"
 CHAPTER = "chapter1"
 
@@ -158,7 +158,7 @@ def check_builds(browser, production, staging):
         page.goto(ORIGIN + mount + "/en-US/login?node_runtime_demo=1&debugmode=true")
         button = page.get_by_role("button", name="下一步（runCurrentNode）")
         button.click()
-        page.get_by_text(re.compile("Node: camp_(success|failure)")).wait_for()
+        page.get_by_text(re.compile("Node: demo_(success|failure)")).wait_for()
         assert page.locator('link[rel="preload"][as="font"]').count() == 0
         manifest_url = page.locator('link[rel="manifest"]').evaluate("link => link.href")
         assert manifest_url == ORIGIN + mount + "/manifest.json", manifest_url

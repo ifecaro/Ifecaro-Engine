@@ -135,7 +135,7 @@ fn weight_or_default(weight: Option<f32>) -> f32 {
 /// ]);
 ///
 /// let config = EventCheckConfig {
-///     actor_id: "spain".to_string(),
+///     actor_id: "actor_a".to_string(),
 ///     influences: vec![
 ///         AttrInfluence {
 ///             key: "courage".to_string(),
@@ -255,7 +255,7 @@ pub fn resolve_multi_attr_check(
 /// ]);
 ///
 /// let config = EventCheckConfig {
-///     actor_id: "spain".to_string(),
+///     actor_id: "actor_a".to_string(),
 ///     influences: vec![
 ///         AttrInfluence {
 ///             key: "courage".to_string(),
@@ -450,7 +450,7 @@ pub fn resolve_event_with_attribute_updates(
 // ]);
 //
 // let config = EventCheckConfig {
-//     actor_id: "spain".to_string(),
+//     actor_id: "actor_a".to_string(),
 //     influences: vec![
 //         AttrInfluence {
 //             key: "courage".to_string(),
@@ -676,7 +676,7 @@ pub async fn run_event_resolution(
 // };
 //
 // let config = EventCheckConfig {
-//     actor_id: "spain".to_string(),
+//     actor_id: "actor_a".to_string(),
 //     influences: vec![
 //         AttrInfluence {
 //             key: "courage".to_string(),

@@ -127,6 +127,14 @@ export async function testUpgradeFailure() {
     before.close();
     expect(await m.getChoiceFromIndexedDB('one'), ['existing']);
 
+    // Snapshot updates run serially even when two choices are saved together.
+    await m.setLatestCharacterStateToIndexedDB('0');
+    const increment = previous => String(Number(previous) + 1);
+    await Promise.all([m.updateLatestCharacterState(increment), m.updateLatestCharacterState(increment)]);
+    expect(await m.getLatestCharacterStateFromIndexedDB(), '2');
+    await rejects(() => m.updateLatestCharacterState(() => undefined));
+    expect(await m.getLatestCharacterStateFromIndexedDB(), '2');
+
     const newer = await connect('ifecaro-staging', 8, stores);
     newer.close();
     const staging = await import('/player.js?newer');

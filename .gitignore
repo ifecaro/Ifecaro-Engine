@@ -11,3 +11,12 @@ vendor
 .env.staging
 tools/deploy-remote/Cargo.lock
 tools/deploy-remote/target/
+
+# Local PocketBase content exports and validation artifacts
+chapters.json
+paragraphs.json
+characters.json
+relationships.json
+story-review.json
+story-report.json
+story-errors.log

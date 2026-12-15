@@ -4,24 +4,24 @@
 
 > **Staging 的讀取請求指向正式站 API。** 在 `/staging/zh-TW` 與 Dashboard 直接開啟及重整均可重現。[瀏覽器對照實驗](#staging)顯示，僅在測試回應補上部署路徑，故事請求就從 0/4 變成 4/4 走 Staging。建議在驗證隔離前暫停從 Staging 編輯或發布。這次擷取請求目的地並攔截回應，沒有測試線上寫入，也無證據顯示正式資料曾被改動。
 
-[PR 摘要](#summary) · [基準與測試](#scope) · [路由](#staging) · [建置與發佈](#delivery) · [安全](#security) · [VPS 查核](#vps) · [版本](#version) · [載入](#loader) · [狀態](#state) · [Web](#web) · [節點圖](#graph) · [分支](#branches) · [工具](#tools) · [閱讀](#reader)
+[PR 摘要](#summary) · [基準與測試](#scope) · [路由](#staging) · [建置與發佈](#delivery) · [安全](#security) · [VPS 查核](#vps) · [版本](#version) · [載入](#loader) · [狀態](#state) · [Web](#web) · [引擎驗證](ENGINE_VALIDATION.md) · [工具](#tools) · [閱讀](#reader)
 
 <a id="summary"></a>
 
 ## PR 摘要
 
-**建議標題**　`docs(IFC-000): 盤點 main、驗證兩站產物與第一章分支`
+**範圍**　以下為基準版本的引擎查核結果。後續進度以 [Roadmap](../ROADMAP.md) 為準。
 
-本次僅新增 `ROADMAP.md` 和 `docs/ROADMAP_AUDIT.md`。將附件的歷史假設與目前可驗證行為分開。未修改產品、工作流程、部署設定、VPS、資料庫或劇情。未推送、開 PR 或發布。
+本次盤點僅新增 `ROADMAP.md` 和 `docs/ROADMAP_AUDIT.md`。未修改產品、工作流程、部署設定、VPS 或資料庫。
 
 | 目前結論 | IFC ID | 判定與限制 |
 |---|---|---|
-| 已驗收 · 3 | [IFC-000](#scope)、[IFC-105](#version)、[IFC-301](#graph) | 盤點完成、條件式版本標籤符合現行設計、已建立公開第一章索引。索引驗收只涵蓋匿名可讀內容。 |
-| 待實作 · 3 | [IFC-101](#staging)、[IFC-201](#loader)、[IFC-202](#state) | 跨環境請求、IndexedDB 升級依賴首次呼叫順序、同源共用存檔均已重現。 |
-| 待驗收 · 3 | [IFC-102](#delivery)、[IFC-203](#web)、[IFC-306](#validation) | 缺整套部署與回復演練。前端仍有資源及操作問題。分支與多語驗證未通過。 |
-| 受阻 · 3 | [IFC-103](#security)、[IFC-104](#php)、[IFC-305](#branches) | 缺 VPS 配置與版本、Contabo 通知原文和作者端發布資料。 |
-| 待決策 · 6 | [IFC-302](#branches)、[IFC-303](#branches)、[IFC-304](#branches)、[IFC-401](#tools)、[IFC-402](#tools)、[IFC-403](#reader) | 先由作者核定分支開放及狀態，再決定 AI 工作流程與 Journal 的需求。 |
-| 已取代／不適用 · 整項 0 | IFC-102、IFC-201、IFC-203 的部分前提 | GitHub 預發行已移除，現用 GHCR。CI 入口為 `dx`。現行 Loader 取用 JSON，二進位檔與錯誤 Key 測例不適用。未找到曾上線的二進位格式或其遷移證據。 |
+| 已驗收 | [IFC-000](#scope)、[IFC-105](#version) | 盤點完成，條件式版本標籤符合現行設計。 |
+| 待實作 | [IFC-101](#staging)、[IFC-201](#loader)、[IFC-202](#state) | 跨環境請求、IndexedDB 升級依賴首次呼叫順序、同源共用存檔均已重現。 |
+| 待驗收 | [IFC-102](#delivery)、[IFC-203](#web) | 缺整套部署與回復演練。前端仍有資源及操作問題。 |
+| 受阻 | [IFC-103](#security)、[IFC-104](#php) | 缺 VPS 配置與版本、Contabo 通知原文。 |
+| 待決策 | [IFC-401](#tools)、[IFC-402](#tools)、[IFC-403](#reader) | 需核定 AI 工作流程與 Journal 的需求。 |
+| 已取代／不適用 | IFC-102、IFC-201、IFC-203 的部分前提 | GitHub 預發行已移除，現用 GHCR。CI 入口為 `dx`。現行 Loader 取用 JSON，二進位檔與錯誤 Key 測例不適用。未找到曾上線的二進位格式或其遷移證據。 |
 
 **測試摘要**　原生 Rust 測試 366 次、兩個部署工具套件 20 次、Chrome WASM 案例 15 次均通過。另以 Chromium 檢查 4 種本機建置，16 個桌面案例通過。公開 API 路徑、同源進度、IndexedDB 升級順序、模擬分頁與行動版示範操作仍有缺口。
 
@@ -68,7 +68,7 @@
 | T7 | [Compose 與 Nginx](#security)、[映像比對及靜態回復](#delivery) | 語法與靜態回復通過。未啟動兩站服務或真實後端。 |
 | T8 | [公開 GET 及瀏覽器攔截](#staging)、[版本](#version) | 重現跨環境目的地。GET 版本與健康回應通過。 |
 | T9 | [JSON 與 IndexedDB](#loader)、[分支與進度](#state)、[閱讀導覽](#reader) | 隔離回放發現升級順序及同源存檔問題。 |
-| T10 | [公開節點分析](#graph)、[作者比對](#branches)、[程式碼檢索](#tools) | 索引完成，發布完整性仍未通過。 |
+| T10 | [程式碼檢索](#tools) | 查核編輯工具、語系及閱讀功能。 |
 
 沒有 VPS、Contabo 原通知、後台 schema／rules、授權測試帳號、私人底稿、真實裝置及可還原的測試備份。未執行 SSH、遠端部署、實際寫入、權限變更、資料遷移、實機回滾、快取清除或外部連接埠探測。其餘限制隨各項列出。
 
@@ -109,7 +109,7 @@ done
 - 清空測試環境、停用 service worker。以瀏覽器直接取公開文件及靜態檔，攔截全部 API，僅對 chapters、paragraphs 回放匿名快照，其他集合回空清單，阻擋非 GET。`/staging/zh-TW?debugmode=true` 顯示 `v0.15.1 · ENV=staging`。兩組章節和段落讀取都指向 `/db/api/collections/{chapters,paragraphs}/records`。`/staging/zh-TW/dashboard` 另見 `characters` 和 `relationships` 也走正式路徑。重整後同樣指向正式路徑。
 - 在隔離環境重播同一份 HTML、JS 和 WASM。僅於記憶體的 `<head>` 加上 `<meta name="ifecaro-base-path" content="/staging">`，章節與段落的四次請求全部改走 `/staging/db/api/`，兩組均顯示兩個初始選項。另用本機預設 API 值的 Staging 建置、相同網址和攔截器回放，請求正確走測試前綴。此結果提供最小修正方向。未取得站台變數、入口代理或部署紀錄，尚不能斷定哪一步造成設定缺失。
 
-**可重現的目的地檢查**　在已安裝 Playwright 和 Chromium 的隔離目錄執行 `python -` 並輸入下列內容。這是精簡的路由檢查，使用空集合即可觀察發出的 URL。重演完整導覽則以 [T10](#graph) 的本機快照替換對應回應。
+**可重現的目的地檢查**　在已安裝 Playwright 和 Chromium 的隔離目錄執行 `python -` 並輸入下列內容。這是精簡的路由檢查，使用空集合即可觀察發出的 URL。重演完整導覽可使用[合成測試](../tests/phase2_reader.py)提供的本機回應。
 
 ```python
 from urllib.parse import urlsplit
@@ -338,7 +338,7 @@ done
 
 ## IFC-201　待實作 · 現行 JSON Loader 與 IndexedDB
 
-**來源與格式**　`src/pages/story.rs:38–147,388–412,575–715,742–898` 取得 PocketBase chapters 和 paragraphs 清單，讀取 JSON，處理 BOM。段落按記錄 ID 與 chapter_id 關聯，`texts[]` 按語系保存正文及選項文字。`choices[].to` 可為字串或陣列，另有 `same_page`、`time_limit`、`timeout_to` 和可選 impacts。完成設定後找 `storystartpoint`，未設定或找不到時回到當頁首筆。快照首筆恰為設定流程，需留意排序變動。`src/pages/dashboard.rs:995–1055` 新建 payload 沒有指定段落 ID。無證據支持以正文 hash 當作正式 ID。
+**來源與格式**　`src/pages/story.rs:38–147,388–412,575–715,742–898` 取得 PocketBase chapters 和 paragraphs 清單，讀取 JSON，處理 BOM。段落按記錄 ID 與 chapter_id 關聯，`texts[]` 按語系保存正文及選項文字。`choices[].to` 可為字串或陣列，另有 `same_page`、`time_limit`、`timeout_to` 和可選 impacts。完成設定後優先尋找入口，找不到時回到當頁首筆，結果受排序影響。`src/pages/dashboard.rs:995–1055` 新建 payload 沒有指定段落 ID。無證據支持以正文 hash 當作正式 ID。
 
 `git grep -nEi 'StoryBinary|\.ifecaro\b|\bK_(app|user|chapter)\b' -- src tools Cargo.toml package.json` 未找到歷史二進位 Loader 或三級金鑰。現況應先定義 JSON 版本和相容性。錯誤 Key、章節金鑰輪替、加密檔毀損及分使用者解密測試沒有適用入口。不得把可在瀏覽器使用的內嵌秘密當成保密邊界，已授權取得的內容可能被擷取。伺服端仍需實施授權。
 
@@ -348,9 +348,9 @@ done
 
 | 隔離輸入 | 實測 |
 |---|---|
-| 原始完整 JSON，或前置 UTF-8 BOM | 皆有 2 個起始選項，無錯誤區塊。 |
+| 完整 JSON，或前置 UTF-8 BOM | 正常顯示選項，無錯誤區塊。 |
 | 截斷為 `{"items": [`，或 HTTP 503 | 各顯示 1 個載入錯誤區塊，0 個選項，未捕捉例外為 0。 |
-| 同一份 28 筆回應改成每頁 1 筆，`totalPages=28`，按 page 切片 | 首次載入兩個請求皆只取第 1 頁。原本兩個可選項目都變成停用。此為分頁模擬。公開清單尚未超出一頁。 |
+| 模擬分頁，每頁 1 筆，按 `page` 切片 | 首次載入兩個請求皆只取第 1 頁。指向未載入記錄的選項變成停用。 |
 
 `src/services/indexeddb.rs:3–83`、`src/services/indexeddb_js.js:1–31,48–68,117–136,443–459,481–497` 對 `ifecaro` 資料庫使用版本 6。一般入口建立 `settings`、`choices`、`disabled_choices`、`random_choices`、`choice_impacts`、`character_states`。隨機讀寫有獨立升級邏輯，只建立前四個。歷史 [#2](https://github.com/ifecaro/Ifecaro-Engine/pull/2) `df3c91d`、[#193](https://github.com/ifecaro/Ifecaro-Engine/pull/193) `cb9ca52` 涉及狀態與診斷。
 
@@ -393,10 +393,10 @@ await m.setLatestCharacterStateToIndexedDB('fixture')
 
 ### T9　讀者操作與隔離
 
-1. 以正式前端靜態檔、匿名快照、全新 Chromium context 完全本機回放。走完五步導覽，在 `.story-content-container` 聚焦，依次按 `1 2 1 1 2 1 2`。選擇「帶男孩一起走」後，第一章記錄為 `[storystartpoint, q7h72c0a2p997q4]`。重整回到醫院，五個選項中只有三樓可操作。按鍵及停用邏輯見 `src/components/story_content.rs:287–330,676,1024–1049`。
-2. 同 context 另開 `https://ifecaro.com/staging/zh-TW`，回放 Staging 前端與相同快照。**直接回到醫院，且不再顯示首次導覽**。另一個全新 context 不繼承。相同 scheme、host 和 port 共享 IndexedDB，路徑前綴無法提供儲存隔離。
+1. 以正式前端靜態檔和全新 Chromium context 本機回放。用鍵盤選擇後重整，進度可恢復，無效目標的選項停用。按鍵及停用邏輯見 `src/components/story_content.rs:287–330,676,1024–1049`。
+2. 同 context 另開 `https://ifecaro.com/staging/zh-TW`，回放 Staging 前端。**沿用正式站進度，且不再顯示首次導覽**。另一個全新 context 不繼承。相同 scheme、host 和 port 共享 IndexedDB，路徑前綴無法提供儲存隔離。
 3. 在測試模組分別用 `setChoicesToIndexedDB` 寫入 ch1 和 ch2，再用 `setDisabledChoiceToIndexedDB('node',1)`。章節路徑能分開，但同源另一頁可讀到兩份路徑與停用索引。呼叫 `clearChoicesAndRandomChoices()`、`clearAllDisabledChoices()` 後，路徑和停用項消失，先寫的角色與 impact 測試值仍存在。`src/components/settings.rs:71–86,292–309` 在多個非同步清理完成前即可顯示成功。須定義「清除進度」應保留哪些項目。
-4. `src/models/impacts.rs:55–74,199–204,237–241,411–417` 定義狀態效果，故事頁的快照更新過濾出角色數值及關係，部分寫入忽略錯誤，路徑與角色更新也分開。公開第一章沒有 impacts 可做完整旗標驗收。無法確認中斷、重複選擇、跨分頁競爭或倒數恢復的一致性。
+4. `src/models/impacts.rs:55–74,199–204,237–241,411–417` 定義狀態效果，故事頁的快照更新過濾出角色數值及關係，部分寫入忽略錯誤，路徑與角色更新也分開。當時尚未驗證旗標、中斷、重複選擇、跨分頁競爭或倒數恢復的一致性。
 
 **最小修正與決策**　先讓 Staging 使用獨立儲存空間，保留原正式進度。既有資料來源若混雜，避免自動覆寫或合併。分別驗證兩站首次導覽、設定、進度、停用、隨機、快照及清除操作互不影響。分區可防止誤混用，同源腳本仍屬相同信任域。若要安全邊界需考慮分 origin。帳號與跨裝置功能需核定存檔歸屬、重試、衝突、斷線與倒數規格，再以隔離後端、兩帳號與已知 rules 驗證。現無上述條件，不將本機重整視為重新登入成功。
 
@@ -408,142 +408,12 @@ await m.setLatestCharacterStateToIndexedDB('fixture')
 - **瀏覽器套件**　依 `src/bin/test_runner.rs:348–354` 執行 `wasm-pack test --headless --chrome --release`，wasm-pack 0.15.1、ChromeDriver 與 Chromium 版本相符。`tests/reader_mode_tests.rs` 10、`tests/toast_auto_dismiss_tests.rs` 1、`tests/wasm_indexeddb_tests.rs` 4，共 **15 個瀏覽器案例通過**，另有 2 個文件測試。runner 提示 release strip 使 `target_features` 缺失，以及版本查詢警告，最終 exit 0。未把同名文件測試重複加總。
 - **實際初始化**　`src/enums/route.rs:15–42`、`src/main.rs:116–169,317–346,428–448,488–519`。為開發、PR、Production、Staging 的 web/public 依序啟動隔離 loopback 靜態伺服器，模擬 SPA fallback 與 Staging 前綴去除，攔截全部 API。每組在 1280×844 測試 `/zh-TW?debugmode=true`、false、`/zh-TW/dashboard` 重整及 `/en-US/login?node_runtime_demo=1&debugmode=true` 點擊切換。**16/16 通過**，未見未捕捉例外、Runtime scope panic 或空白頁。初版測試攔截器漏放行 debug 的 `/wasm/snippets/` 並有大型 WASM 傳輸逾時，換成本機提供原始輸出後通過。localhost 有獨立 API fallback，公開路由判定採 T8。
 - **剩餘問題**　`index.html:8–16,39` 仍有 data-trunk 字樣，建置入口已是 dx。預載 `/public/fonts/NotoSansTC-Regular.woff2` 兩站實測回 HTML 200。`public/manifest.json:5–20` 起始路徑和圖示仍指根目錄。`tests/static_asset_paths_tests.rs:11–55` 的字串測試無法保證瀏覽器取得正確檔案。應驗證字型 MIME、manifest 啟動範圍與深層重整。
-- **行動版示範**　390×844 的 Staging 重播中，Node demo 按鈕中心被下方導覽列攔截，`document.elementFromPoint` 回 DIV，Playwright 點擊逾時。聚焦後 Enter 可從 intro 進 camp_success 或 camp_failure。1280×844 點擊正常。見 `src/components/navbar.rs:230`。這是選用的 demo，未因此判定故事主路徑中斷。
+- **行動版示範**　390×844 的 Staging 重播中，Node demo 按鈕中心被下方導覽列攔截，`document.elementFromPoint` 回 DIV，Playwright 點擊逾時。聚焦後 Enter 可進入測試結果節點。1280×844 點擊正常。見 `src/components/navbar.rs:230`。這是選用的 demo，未因此判定故事主路徑中斷。
 - **平台限制**　[#238 至 #241](#delivery) 可追到過往 wasm-bindgen 建置失敗及後續成功。未取得 Android／Termux 裝置。現可用 Linux CI 打包、Termux 作部署入口，沒有驗收在手機本地編譯。
 
-<a id="graph"></a>
+## IFC-301、IFC-306　引擎驗證
 
-## IFC-301　已驗收 · 第一章公開節點索引
-
-### 資料來源與限制（T10）
-
-2026-12-13 22:01 UTC，匿名 GET `https://ifecaro.com/db/api/collections/{chapters,paragraphs}/records` 與 `https://ifecaro.com/staging/db/api/collections/{chapters,paragraphs}/records`。兩組原始回應的 SHA-256 前 12 碼均為 chapters `ba19663b1e85`、paragraphs `91d6a0197503`。每組 3 章、28 個段落，page 1、perPage 30、totalPages 1。另在 22:05:56–57 UTC 只對資料中明列但清單未見的三個目標逐一查詢正式公開記錄，均回 404。
-
-**界線**　兩邊可見內容相同，無法區分獨立副本、共用後端或代理錯置。404 可能來自可見性規則、未發佈、無效引用或資料不存在。未讀取管理端、未下載玩家記錄，交付物不含正文快照。以下只記錄本次可見的節點與關聯。
-
-| 章節 ID | 起點與設定 | 節點 | 選項 | 空的 `to` |
-|---|---|---:|---:|---:|
-| `settingschapter` | 本次首筆 `1klc9er09p22t05`，9 個皆可達。`settings_done=true` 導入第一章。 | 9 | 18 | 4 |
-| `95sgckeh993s51a` | `storystartpoint` | 19 | 37 | 22 |
-| `wnkwc11xnd022oc` | 有第二章記錄，目前清單沒有對應段落。 | 0 | 0 | 0 |
-
-設定章的 `ao15x09mf4abn5w` 選項 1–3 和 `i087835hr68v5x1` 選項 0 目標為空。前者在手動導覽中只有第一個角色選項可操作。是否刻意保留待核定。
-
-### 第一章完整連結表
-
-表內序號僅便於查閱。資料沒有獨立 choice ID，以 **段落 ID + 從 0 開始的選項索引** 定位。調整排序前要比對既有存檔。`0→02` 代表第一個選項連到表中第 02 列。∅ 為空目標，無選項不自動視為結局。逾時欄列出原始候選，即使未設定正倒數仍保留。計時單位為秒。「同頁」代表 `same_page=true`，其餘均為 false。依 `src/pages/story.rs:68–147,1461–1484,1623–1675` 解讀。
-
-| 序號 | 段落 ID | 選項索引 → 目標序號 | 倒數、逾時與同頁條件 | 到達方式 |
-|---|---|---|---|---|
-| 01 | `storystartpoint` | 0→17，1→02 | — | 起點 |
-| 02 | `q7h72c0a2p997q4` | 0→03，1→∅，2→∅，3→∅，4→∅ | — | 一般 |
-| 03 | `3w13s03oc6r7xk4` | 0→04，1→∅ | — | 一般 |
-| 04 | `e9f2y9smi67259f` | 0→05，1→12，2→∅，3→∅，4→∅ | 0 限 3 秒、同頁，1–3 各限 10 秒 | 一般 |
-| 05 | `oav44jgq8s3yi6b` | 0→06 | 0 限 5 秒、逾時→07、同頁 | 一般 |
-| 06 | `4v73gi19m0rw15s` | 0→∅ | 0 無正倒數、逾時→`42k8v84be857pu7`（404）、同頁 | 一般 |
-| 07 | `uaq879ltri57log` | 0→08 | 0 限 5 秒、逾時→09、同頁 | 含逾時 |
-| 08 | `8xt5930ir2i6e8i` | 無選項 | — | 含逾時 |
-| 09 | `04k6d5hi5bg1b00` | 0→10、11 | 0 無正倒數、逾時→10、11、同頁 | 含逾時 |
-| 10 | `oy07ozpc2x1864f` | 無選項 | — | 含逾時 |
-| 11 | `w7sua8a54g0l811` | 無選項 | — | 含逾時 |
-| 12 | `u0z7cowfkrb0527` | 0→13，1→14，2→15，3→16 | — | 一般 |
-| 13 | `2d8utnws52tk2iz` | 0→∅，1→∅，2→∅ | — | 一般 |
-| 14 | `9p8a23842w1vh28` | 0→∅，1→∅，2→∅，3→∅ | — | 一般 |
-| 15 | `ienjiq473i815x9` | 0→∅，1→∅，2→∅ | — | 一般 |
-| 16 | `2f0gge38fv924gb` | 無選項 | — | 一般 |
-| 17 | `f90g2l7u5bok0at` | 0→`0df9fs208n4f9kt`（404），1→`0jyw4i03j44vsi1`（404），2→∅，3→∅，4→∅ | — | 一般 |
-| 18 | `m3l6s2cl1ic795e` | 無選項 | — | 不可達 |
-| 19 | `bu725595ipln9nd` | 無選項 | — | 不可達 |
-
-<a id="validation"></a>
-
-## IFC-306　待驗收 · 可達性、語系與狀態
-
-- **圖形結果**　28 個段落和 3 個章節 ID 各自唯一，所有 chapter_id 均可解析。第一章 16 個非空一般目標引用中 14 個可見。5 個逾時引用中 4 個可見。含多目標，引用數與選項數不同。從起點只跟 `to` 可達 12/19，再納入正倒數的 `timeout_to` 可達 17/19。其餘兩個沒有從起點進入的路徑。所有已知邊未檢出循環。後續如有循環要依設計判定。
-- **遊玩限制**　加計逾時的數字只是上限。是否開啟計時、語系、停用狀態、已讀紀錄和隨機選取都會影響實際路徑。六個節點沒有選項，其中兩個不可達。另有五個節點雖有選項，卻沒有本快照可解析的後繼。尚缺作者核定的結局、鎖定與草稿欄位。
-- **翻譯**　第一章繁中 19 節點。en-US、en-GB、es-ES、es-CL 各 9，zh-CN 6。只加上目的節點正文語系限制後，含逾時上限分別為 17、各 8、6。已有正文未發現空字串。第 05 列 zh-CN 有 1 個動作卻沒有對應的選項文字。第 04→12、05→06、07→08 有前後語系覆蓋落差。`src/components/story_content.rs:856–879,962–990` 會因目的地缺譯停用選項。UI 有 98 份 `i18n/*.ftl`，不能推論正文支援 98 種語系。
-- **作者核對**　起點提及醫療魔法受限與總部命令，第 03 列另有五分鐘時限。需要原始人物設定、任務計時起點及時間線才能核定後續救治、命令、語氣和結果。公開選項未列 impacts，無法以資料確定所有人物狀態變更。此次不自行判定前後矛盾或改寫故事。
-- **下一步**　待核定發布範圍後，按發布語系掃描孤立節點、空目標、孤立譯文、選項索引、逾時與結局。校驗器應可接受已授權匯出，逐頁讀取，對核准鎖定及合法循環允許例外。再用隔離存檔逐支驗證角色、旗標、倒數及重整。此輪僅提供唯讀檢查方式，未增加 CI 或產品工具。
-
-### 重跑公開清單分析
-
-以下 Python 3 片段以 curl 對公開故事清單發送 GET，輸出計數、ID 與索引。可在隔離目錄將 `base` 改成 `/staging` 分別比對。資料會隨發布改變。遇到多頁或不完整回應會停止，避免依不完整資料判定缺口。初次用 urllib 收到 HTTP 403，改用與端點查核相同的 curl 後，兩個環境皆重現上表結果。
-
-```python
-import hashlib, json, subprocess
-from collections import Counter
-
-base = ""
-def records(name):
-    url = f"https://ifecaro.com{base}/db/api/collections/{name}/records"
-    raw = subprocess.check_output(["curl", "-fsS", "--max-time", "20",
-                                   "-H", "Cache-Control: no-cache", url])
-    data = json.loads(raw)
-    assert data["totalPages"] == 1 and len(data["items"]) == data["totalItems"]
-    print(name, len(data["items"]), hashlib.sha256(raw).hexdigest()[:12])
-    result = {row["id"]: row for row in data["items"]}
-    assert len(result) == len(data["items"])
-    return result
-
-chapters, all_nodes = records("chapters"), records("paragraphs")
-assert all(p["chapter_id"] in chapters for p in all_nodes.values())
-nodes = {k: p for k, p in all_nodes.items() if p["chapter_id"] == "95sgckeh993s51a"}
-assert "storystartpoint" in nodes
-def direct(c):
-    value = c.get("to") or []
-    return [s for s in (value if isinstance(value, list) else [value]) if s]
-def timed(c):
-    return [s.strip() for s in (c.get("timeout_to") or "").split(",") if s.strip()]
-def walk(mode, lang=None):
-    seen, active, cycles = set(), set(), set()
-    def visit(key):
-        if key in active:
-            cycles.add(key)
-        if key in seen or key not in nodes:
-            return
-        p = nodes[key]
-        if lang and not any(t["lang"] == lang and t["paragraphs"].strip() for t in p["texts"]):
-            return
-        seen.add(key)
-        active.add(key)
-        for c in p["choices"]:
-            extra = mode == "all" or (mode == "clock" and (c.get("time_limit") or 0) > 0)
-            for dest in direct(c) + (timed(c) if extra else []):
-                visit(dest)
-        active.remove(key)
-    visit("storystartpoint")
-    return seen, cycles
-
-choices = [(k, i, c) for k, p in nodes.items() for i, c in enumerate(p["choices"])]
-print(len(nodes), len(choices), sum(not direct(c) for _, _, c in choices))
-for f in (direct, timed):
-    edges = [(k, i, dest) for k, i, c in choices for dest in f(c)]
-    print(f.__name__, len(edges), [e for e in edges if e[2] not in all_nodes])
-for mode in ("direct", "clock", "all"):
-    found, cycles = walk(mode)
-    print(mode, len(found), sorted(set(nodes) - found), sorted(cycles))
-coverage = Counter(t["lang"] for p in nodes.values() for t in p["texts"] if t["paragraphs"].strip())
-print(coverage, {lang: len(walk("clock", lang)[0]) for lang in coverage})
-print([(k, t["lang"]) for k, p in nodes.items() for t in p["texts"]
-       if len(t["choices"]) != len(p["choices"])])
-```
-
-針對表中 3 個 404 目標，可逐一使用 `curl -sS -o /dev/null -w '%{http_code}\n' "https://ifecaro.com/db/api/collections/paragraphs/records/$id"` 重新確認，不擴大查詢範圍。
-
-<a id="branches"></a>
-
-## IFC-302～305　分支比對與作者待確認清單
-
-以 [T10 連結表](#graph) 的列號和選項索引定位，沿用 `src/pages/story.rs:75–147,1442–1510` 及 `src/components/story_content.rs:962–990` 的解讀方式。T9 僅用本機測試存檔。
-
-| 任務 | 查核結果與限制 | 作者端所需決定或證據 |
-|---|---|---|
-| **IFC-302　待決策** | 第 02 列只有索引 0 的三樓連至 03。八樓、九樓、地下室與分隊的 1–4 均空。T9 五個選項僅首項可用。 | 核定哪些路線應開放、隱藏或鎖定。九樓用途與分隊後的會合條件無從依選項名稱推定。 |
-| **IFC-303　待決策** | 第 03 列索引 0 接 04。索引 1「我不能拿全隊生命開玩笑。」沒有公開目標。 | 比對總部命令、時間線及作者版連結，確認該項是否應開放及如何保留狀態。 |
-| **IFC-304　待決策** | 第 04 列非攻擊索引 1 的「我們只是想幫忙」已有 12 及 13–16 四個後繼。13–15 合計 10 個選項沒有目標，16 無選項。04 的 2–4 也空。 | 先核定既有內容與缺稿分界。不可把四項都列為全無後文。 |
-| **IFC-305　受阻** | 第 01 列索引 0 接 17。在另一個乾淨 context 設為完成設定、關閉閱讀模式，按 1 後五個回答均停用。「他走了」與「我們走的時候，他還活著」指向兩個匿名 404 目標。其他三項皆空。 | 需要作者端核對記錄與公開規則，區分未發布、鎖定、缺稿或無效連結。不可據此推論男孩的結果。 |
-
-**IFC-304 結果稿**　第 05 列的一般與逾時路徑不同。第 06 列沒有正倒數卻保留不可見逾時目標。第 09 列有 `aaaaa` 占位文字及兩個候選結果。第 18、19 列另有父親離開或受控制的不同敘述，圖中均不可達。不能據此將兩段指定為正式選項。請作者逐路核定稿件用途、金塊傷勢、父親狀態、物品歸屬、撤離條件及對應存檔，避免不同結果共用狀態。阿誠加入時點、不可逆事件與重大設定均留待作者決定。
+資料格式、連結檢查和合成測試見[引擎驗證](ENGINE_VALIDATION.md)。作品索引、編務決定與實際資料的檢查結果在 repo 外管理。
 
 <a id="tools"></a>
 
@@ -559,7 +429,7 @@ git ls-files 'i18n/*.ftl' | wc -l
 ```
 
 - **IFC-401　待決策**　首項僅命中 `.cursor/rules/ReviewGateV2.mdc:6–12` 等編輯器規則。未見產品的 MCP server、六個歷史工具、API Worker 或 Orchestrator。`Cargo.toml:24–47` 與 `src/main.rs:130–169` 顯示的是前端依賴與 provider。缺服務端規格和測試端點，未調用 AI 服務。先決定是否只給作者離線輔助、是否需要玩家執行時能力。若採用，另定伺服端金鑰、身份與最小資料、輸入輸出 schema、成本上限、超時、重試及審核責任。
-- **IFC-402　待決策**　`src/pages/dashboard.rs:1000–1055` 已有人工編輯、保留其他翻譯及送出流程。`src/components/choice_impacts_editor.rs:587–593` 支援選項效果。`src/pages/story.rs:68–85` 以同一選項序列配各語系文字。T10 顯示 UI 翻譯資源與正文覆蓋不同。未見已驗收的自動生成、世界觀版本管理或發布審核流程。先核定權威來源、術語表、角色與時間線、人工審核、退回及發布權限。若後續自動化，先檢查 schema、目標、翻譯順序與狀態，避免直接寫入正式內容。本輪沒有生成或翻譯劇情。
+- **IFC-402　待決策**　`src/pages/dashboard.rs:1000–1055` 已有人工編輯、保留其他翻譯及送出流程。`src/components/choice_impacts_editor.rs:587–593` 支援選項效果。`src/pages/story.rs:68–85` 以同一選項序列配各語系文字。介面資源和外部資料分別進行語系驗證。未見已驗收的自動生成、世界觀版本管理或發布審核流程。先核定權威來源、術語表、角色與時間線、人工審核、退回及發布權限。若後續自動化，先檢查 schema、目標、翻譯順序與狀態，避免直接寫入正式內容。本輪沒有生成或翻譯劇情。
 
 <a id="reader"></a>
 
@@ -567,6 +437,6 @@ git ls-files 'i18n/*.ftl' | wc -l
 
 **既有能力**　T10 的 Journal 檢索未找到指定的 Journal 名稱或路由。`src/enums/route.rs:15–42`、`src/components/settings.rs:39–44,163–178`、`src/pages/story.rs:307–349,1004–1116,1182–1235` 和 `src/components/story_content.rs:962–990` 已有閱讀設定、依語言展開、避免重複、存回路徑與隱藏一般手動選項。`src/components/reader_tour.rs:14–26,59–79,108–159` 及 [#240](https://github.com/ifecaro/Ifecaro-Engine/pull/240) 是首次導覽與重播的依據。
 
-**T6、T9 結果**　既有閱讀模式 WASM 案例 10/10。於 1280×844 和 390×844 以繁中開啟新 context，依序按 `dialog[open] .tour-next`，確認 `data-target` 依序為 settings、reader、theme、page-turn、reading。每步 `.tour-card` 都落在視窗內，結束後重整沒有再次自動開啟。另以本機 fixture 設定 `settings_done=true`、`reader_mode=true`，本次自動展開表中 01→02→03→04→12→16，記錄六個段落 ID，正文沒有手動選項。樣本只代表一次選路。
+**T6、T9 結果**　既有閱讀模式 WASM 案例 10/10。於 1280×844 和 390×844 以繁中開啟新 context，依序按 `dialog[open] .tour-next`，確認 `data-target` 依序為 settings、reader、theme、page-turn、reading。每步 `.tour-card` 都落在視窗內，結束後重整沒有再次自動開啟。另以本機 fixture 設定 `settings_done=true`、`reader_mode=true`，確認能自動展開段落、保存進度並隱藏手動選項。
 
 **待定範圍**　若需求只是連續閱讀與基本操作，可由現有模式承接。若仍需日誌式排版，先核定設計、是否允許手動分支、繁中排印、鍵盤焦點與輔助技術驗收條件。未有核定設計或實機讀屏測試，暫不將 Journal 列為已取代。

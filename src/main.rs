@@ -558,9 +558,9 @@ fn resolve_node_text(text: Option<String>, text_key: Option<String>) -> String {
 
 fn load_text_by_key(text_key: &str) -> Option<String> {
     match text_key {
-        "demo.node.intro" => Some("夜幕降臨，前線傳來緊急命令。".to_string()),
-        "demo.outcome.success" => Some("你穩住局勢，隊伍順利前進。".to_string()),
-        "demo.outcome.failure" => Some("你失去節奏，隊伍陷入混亂。".to_string()),
+        "demo.node.intro" => Some("準備執行節點檢定".to_string()),
+        "demo.outcome.success" => Some("檢定成功".to_string()),
+        "demo.outcome.failure" => Some("檢定失敗".to_string()),
         _ => None,
     }
 }
@@ -607,7 +607,7 @@ fn sample_story_nodes() -> HashMap<String, StoryNode> {
     outcomes.insert(
         "success".to_string(),
         NodeOutcome {
-            next_node_id: "camp_success".to_string(),
+            next_node_id: "demo_success".to_string(),
             text: None,
             text_key: Some("demo.outcome.success".to_string()),
         },
@@ -615,7 +615,7 @@ fn sample_story_nodes() -> HashMap<String, StoryNode> {
     outcomes.insert(
         "failure".to_string(),
         NodeOutcome {
-            next_node_id: "camp_failure".to_string(),
+            next_node_id: "demo_failure".to_string(),
             text: None,
             text_key: Some("demo.outcome.failure".to_string()),
         },
@@ -677,10 +677,10 @@ fn sample_story_nodes() -> HashMap<String, StoryNode> {
     );
 
     nodes.insert(
-        "camp_success".to_string(),
+        "demo_success".to_string(),
         StoryNode {
-            id: "camp_success".to_string(),
-            text: Some("營地士氣上升，你獲得了新的信任。".to_string()),
+            id: "demo_success".to_string(),
+            text: Some("流程結束（成功）".to_string()),
             text_key: None,
             next_node_id: None,
             actor_id: None,
@@ -691,10 +691,10 @@ fn sample_story_nodes() -> HashMap<String, StoryNode> {
     );
 
     nodes.insert(
-        "camp_failure".to_string(),
+        "demo_failure".to_string(),
         StoryNode {
-            id: "camp_failure".to_string(),
-            text: Some("營地瀰漫著不安，大家對你產生懷疑。".to_string()),
+            id: "demo_failure".to_string(),
+            text: Some("流程結束（失敗）".to_string()),
             text_key: None,
             next_node_id: None,
             actor_id: None,

@@ -140,7 +140,7 @@ pub fn ChoiceImpactsEditor(props: ChoiceImpactsEditorProps) -> Element {
         div { class: "choice-impacts-editor space-y-4",
             div { class: "flex items-center justify-between gap-3",
                 h3 { class: "text-lg font-semibold text-gray-900 dark:text-gray-100", {t!("choice_impacts")} }
-                button { class: "inline-flex items-center px-3 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-1 dark:focus:ring-offset-gray-800", onclick: on_add, {t!("add_impact")} }
+                button { class: "inline-flex items-center px-3 py-2 text-sm font-medium text-white bg-green-600 hover:bg-green-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-1 dark:focus:ring-offset-gray-800", disabled: props.characters.is_empty(), onclick: on_add, {t!("add_impact")} }
             }
             div { class: "space-y-3",
                 for (index, impact) in impacts.read().iter().cloned().enumerate() {
