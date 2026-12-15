@@ -92,6 +92,7 @@ class StoryAudit(unittest.TestCase):
         report = self.report([root, first, second])
         self.assertEqual(report["coverage"]["es"]["reachable"], 1)
         self.assertEqual(report["coverage"]["es"]["translated_unreachable"], ["two"])
+        self.assertEqual(report["issues"]["missing_text"], [["one", "es"]])
         self.assertEqual(report["issues"]["caption_count"], [[START, "es", 2, 1]])
         self.assertEqual(report["issues"]["blank_captions"], [[START, 0, "es"]])
         self.assertEqual(report["issues"]["translation_gaps"], [[START, 0, "to", "one", "es"]])
@@ -108,10 +109,20 @@ class StoryAudit(unittest.TestCase):
     def test_invalid_or_ambiguous_records(self):
         root = scene(START)
         for nodes in [[scene("other")], [root, root], [dict(root, chapter_id="none")],
-                      [scene(START, dict(to=[1]))], [scene(START, dict(time_limit=-1))],
-                      [dict(root, texts=root["texts"] * 2)]]:
+                      [scene(START, dict(to=[1]))], [scene(START, dict(time_limit=-1))]]:
             with self.subTest(nodes=nodes), self.assertRaises(ValueError):
                 self.report(nodes)
+
+    def test_duplicate_language_rejected_regardless_of_body_or_order(self):
+        root = scene(START)
+        filled = root["texts"][0]
+        blank = dict(filled, paragraphs=" ")
+        other = dict(filled, lang="es")
+        for first in (blank, filled):
+            for last in (blank, filled):
+                with self.subTest(first=first, last=last):
+                    with self.assertRaisesRegex(ValueError, "duplicate language en"):
+                        self.report([dict(root, texts=[first, other, last])])
 
     def test_cli_separates_pending_content_from_bad_input_and_omits_prose(self):
         cmd = [sys.executable, "scripts/check_story.py", str(self.folder), "--start", START]

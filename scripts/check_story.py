@@ -114,10 +114,12 @@ def audit(folder, start, locales=(), review=None):
         require(isinstance(row.get("choices"), list) and isinstance(row.get("texts"), list),
                 f"{key}: expected choices and texts")
         texts[key] = {}
+        seen_languages = set()
         for text in row["texts"]:
             require(isinstance(text, dict) and word(text.get("lang")), f"{key}: invalid language")
             lang = text["lang"]
-            require(lang not in texts[key], f"{key}: duplicate language {lang}")
+            require(lang not in seen_languages, f"{key}: duplicate language {lang}")
+            seen_languages.add(lang)
             require(isinstance(text.get("paragraphs"), str) and isinstance(text.get("choices"), list)
                     and all(isinstance(label, str) for label in text["choices"]), f"{key}: invalid translation")
             if text["paragraphs"].strip():
